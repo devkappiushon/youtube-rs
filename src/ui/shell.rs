@@ -591,21 +591,33 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             ui.add_space(icon_x - 16.0);
         } else {
             ui.add_space(4.0 + shift);
-            let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
+            let (r, resp) = ui.allocate_exact_size(vec2(36.0, 32.0), Sense::click());
             sidebar_button(app, ui, r, resp);
-            ui.add_space(8.0);
+            ui.add_space(6.0);
             ui.multiply_opacity(a);
         }
-        let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-        ui.painter().circle_filled(r.center(), 16.0, theme::RED);
-        ui.painter().circle_stroke(r.center(), 9.5, egui::Stroke::new(1.6, Color32::WHITE));
-        widgets::play_triangle(ui, r.center() + vec2(0.5, 0.0), 4.6, Color32::WHITE);
+        let r = if !app.music_mode {
+            // Classic YouTube logo: red rounded rectangle with centered white play triangle.
+            let (r, _) = ui.allocate_exact_size(vec2(30.0, 22.0), Sense::hover());
+            ui.painter().rect_filled(r, egui::CornerRadius::same(6), Color32::from_rgb(255, 0, 0));
+            widgets::play_triangle(ui, r.center() + vec2(0.8, 0.0), 4.8, Color32::WHITE);
+            r
+        } else {
+            // YouTube Music logo: red circle with inner white ring + play triangle.
+            let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+            ui.painter().circle_filled(r.center(), 16.0, theme::RED);
+            ui.painter().circle_stroke(r.center(), 9.5, egui::Stroke::new(1.6, Color32::WHITE));
+            widgets::play_triangle(ui, r.center() + vec2(0.5, 0.0), 4.6, Color32::WHITE);
+            r
+        };
         if cfg!(target_os = "macos") {
             ui.multiply_opacity(a);
         }
-        ui.add_space(8.0);
+        ui.add_space(6.0);
         let logo = app.look().app.top_bar.clone();
-        let text_r = if logo.logo_text.is_empty() {
+        let text_r = if !app.music_mode {
+            ui.label(egui::RichText::new("YouTube").font(theme::bold(19.5)).color(theme::text())).rect
+        } else if logo.logo_text.is_empty() {
             ui.label(egui::RichText::new("Music").font(theme::bold(22.0)).color(theme::text())).rect
         } else {
             logo_name(ui, &logo, app.accent_color())
@@ -616,7 +628,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let resp = named(resp, crate::tr!("settings-home"));
         let resp = if clickable { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
         if resp.clicked() {
-            app.actions.push(Action::Go(Page::Home));
+            if app.music_mode {
+                app.actions.push(Action::Go(Page::Home));
+            } else {
+                app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home)));
+            }
         }
     }
     ui.allocate_space(vec2(row_w, head.min_rect().height()));
@@ -688,14 +704,19 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             *go_to = Some(page);
         }
     };
-    nav(ui, icon::HOUSE, crate::tr!("settings-home"), Page::Home, p == Page::Home, &mut go_to);
-    nav(ui, icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::Mood(_)), &mut go_to);
-    nav(ui, icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_)), &mut go_to);
-    let jam_label = match app.jam.member_count() {
-        n if app.jam.active() && n > 0 => crate::tr!("jam-listening-count", count = n),
-        _ => crate::tr!("nav-listen-together").to_owned(),
-    };
-    nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
+    if !app.music_mode {
+        nav(ui, icon::HOUSE, "Home", Page::YouTube(super::YtPage::Home), matches!(p, Page::YouTube(super::YtPage::Home | super::YtPage::Watch(_) | super::YtPage::Search(_))), &mut go_to);
+        nav(ui, icon::PLAY, "Shorts", Page::YouTube(super::YtPage::Shorts), p == Page::YouTube(super::YtPage::Shorts), &mut go_to);
+    } else {
+        nav(ui, icon::HOUSE, crate::tr!("settings-home"), Page::Home, p == Page::Home, &mut go_to);
+        nav(ui, icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::Mood(_)), &mut go_to);
+        nav(ui, icon::LIBRARY, crate::tr!("nav-library"), Page::Library(LibTab::Playlists), matches!(p, Page::Library(_)), &mut go_to);
+        let jam_label = match app.jam.member_count() {
+            n if app.jam.active() && n > 0 => crate::tr!("jam-listening-count", count = n),
+            _ => crate::tr!("nav-listen-together").to_owned(),
+        };
+        nav(ui, icon::USERS, &jam_label, Page::Jam, p == Page::Jam, &mut go_to);
+    }
 
     ui.add_space(14.0);
     let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
@@ -716,10 +737,101 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     // Each card is 6 pt and the gap egui leaves below its row, then the card: the transfer's
     // 58 pt, the update's 52.
     let card_h = |h: f32| 6.0 + ui.spacing().item_spacing.y + h;
-    let bottom_h = nav_h + 8.0 + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
+    let bottom_h = nav_h * 2.0 + 14.0 + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
     let list_h = (ui.available_height() - bottom_h).max(0.0);
     let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
+        if !app.music_mode {
+            egui::ScrollArea::vertical().id_salt("yt-sidebar-sections").auto_shrink(false).min_scrolled_height(0.0).scroll_bar_visibility(bars).show(ui, |ui| {
+                // ---- Subscriptions section (clickable header + live subscribed channels)
+                if a > 0.0 {
+                    let (hdr, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
+                    if resp.hovered() {
+                        ui.painter().rect_filled(hdr, 8.0, theme::glass(0.07));
+                    }
+                    ui.painter().text(
+                        pos2(hdr.left() + 12.0, hdr.center().y),
+                        Align2::LEFT_CENTER,
+                        "Subscriptions  ›",
+                        theme::semibold(14.5),
+                        theme::with_alpha(theme::text(), a),
+                    );
+                    if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        go_to = Some(Page::YouTube(super::YtPage::Subscriptions));
+                    }
+                } else {
+                    nav(ui, icon::LIST_CHECKS, "Subscriptions", Page::YouTube(super::YtPage::Subscriptions), p == Page::YouTube(super::YtPage::Subscriptions), &mut go_to);
+                }
+
+                if app.logged_in && a > 0.0 {
+                    let channels = app.yt.subscribed_channels.clone();
+                    let limit = if app.yt.subs_expanded { channels.len() } else { 7.min(channels.len()) };
+                    for ch in channels.iter().take(limit) {
+                        let active_ch = matches!(&p, Page::YouTube(super::YtPage::Channel(id)) if id == &ch.id);
+                        let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
+                        if active_ch || resp.hovered() {
+                            ui.painter().rect_filled(row, 8.0, theme::glass(if active_ch { 0.12 } else { 0.07 }));
+                        }
+                        let av_rect = Rect::from_center_size(pos2(row.left() + 24.0, row.center().y), Vec2::splat(24.0));
+                        if let Some(av) = &ch.avatar {
+                            egui::Image::from_uri(av).corner_radius(egui::CornerRadius::same(12)).paint_at(ui, av_rect);
+                        } else {
+                            ui.painter().circle_filled(av_rect.center(), 12.0, theme::glass(0.14));
+                        }
+                        let text_w = (row.width() - 62.0).max(20.0);
+                        text_at(ui, pos2(row.left() + 46.0, row.center().y - 8.0), &ch.name, theme::regular(13.5), theme::with_alpha(theme::text(), a), text_w);
+                        if ch.has_new {
+                            ui.painter().circle_filled(pos2(row.right() - 12.0, row.center().y), 2.5, Color32::from_rgb(62, 166, 255));
+                        }
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            go_to = Some(Page::YouTube(super::YtPage::Channel(ch.id.clone())));
+                        }
+                    }
+                    if channels.len() > 7 {
+                        let (more_r, more_resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+                        if more_resp.hovered() {
+                            ui.painter().rect_filled(more_r, 8.0, theme::glass(0.07));
+                        }
+                        let glyph = if app.yt.subs_expanded { icon::CHEVRON_UP } else { icon::CHEVRON_DOWN };
+                        let lbl = if app.yt.subs_expanded { "Show less" } else { "Show more" };
+                        icon_at(ui, pos2(more_r.left() + 24.0, more_r.center().y), glyph, 15.0, theme::text_dim());
+                        ui.painter().text(pos2(more_r.left() + 46.0, more_r.center().y), Align2::LEFT_CENTER, lbl, theme::regular(13.5), theme::with_alpha(theme::text_dim(), a));
+                        if more_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            app.yt.subs_expanded = !app.yt.subs_expanded;
+                        }
+                    }
+                } else if !app.logged_in && t < 0.5 {
+                    ui.add_space(4.0);
+                    widgets::note(ui, "Sign in with Google for Subscriptions, History, and Playlists.", egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+                    ui.add_space(6.0);
+                    if widgets::pill(ui, crate::tr!("nav-sign-in"), Some(icon::CIRCLE_USER), false).clicked() {
+                        app.start_sign_in(ui.ctx());
+                    }
+                }
+
+                // ---- Divider + You section (History, Playlists, Watch later, Liked videos)
+                ui.add_space(10.0);
+                let (sep, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                ui.painter().rect_filled(sep, 0.0, theme::glass(0.08));
+                ui.add_space(10.0);
+
+                if a > 0.0 {
+                    let (hdr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+                    ui.painter().text(
+                        pos2(hdr.left() + 12.0, hdr.center().y),
+                        Align2::LEFT_CENTER,
+                        "You  ›",
+                        theme::semibold(14.5),
+                        theme::with_alpha(theme::text(), a),
+                    );
+                }
+                nav(ui, icon::HISTORY, "History", Page::YouTube(super::YtPage::History), p == Page::YouTube(super::YtPage::History), &mut go_to);
+                nav(ui, icon::LIBRARY, "Playlists", Page::YouTube(super::YtPage::Playlists), p == Page::YouTube(super::YtPage::Playlists), &mut go_to);
+                nav(ui, icon::LIST_CHECKS, "Watch later", Page::YouTube(super::YtPage::WatchLater), p == Page::YouTube(super::YtPage::WatchLater), &mut go_to);
+                nav(ui, icon::HEART, "Liked videos", Page::YouTube(super::YtPage::LikedVideos), p == Page::YouTube(super::YtPage::LikedVideos), &mut go_to);
+            });
+            return;
+        }
         if !app.logged_in {
             // The Library page asks itself (all but Downloads, which needs no account): two
             // prompts side by side would be one too many.
@@ -897,8 +1009,27 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         });
     });
     let mut restart = false;
+    let mut toggle_music_mode = false;
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
         nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open, &mut go_to);
+        // One-click reversible switch between YouTube (default) and YouTube Music.
+        {
+            let (glyph, label) = if app.music_mode { (icon::PLAY, "Switch to YouTube") } else { (icon::MUSIC, "Switch to Music") };
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), nav_h), Sense::click());
+            let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_filled(rect, 8.0, theme::glass(0.07));
+            }
+            let ix = rect.left() + icon_x;
+            icon_at(ui, pos2(ix, rect.center().y), glyph, 17.0, theme::text_dim());
+            if a > 0.0 {
+                let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), Color32::WHITE);
+                ui.painter().galley(pos2(rect.left() + 48.0, rect.center().y - text.size().y / 2.0), text, theme::with_alpha(theme::text_dim(), a));
+            }
+            if resp.clicked() {
+                toggle_music_mode = true;
+            }
+        }
         if transferring {
             super::transfer::sidebar_card(app, ui, collapsed, a, icon_x);
         }
@@ -926,6 +1057,19 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     });
     if restart {
         app.restart_to_update(ui.ctx());
+    }
+    if toggle_music_mode {
+        app.music_mode = !app.music_mode;
+        app.window_title = if app.music_mode { "YT Music" } else { "YouTube" }.to_owned();
+        if app.music_mode {
+            if let Some(p) = &app.yt.player {
+                p.stop();
+            }
+            app.actions.push(Action::Go(Page::Home));
+        } else {
+            app.audio.send(crate::audio::AudioCmd::Pause);
+            app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home)));
+        }
     }
     if let Some(page) = go_to {
         app.actions.push(Action::Go(page));
@@ -1304,7 +1448,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         if app.search_focused && ui.input(|i| link::pasted(&i.events).is_some()) {
             app.search_text.clear();
         }
-        let hint = if app.show_podcasts { crate::tr!("nav-search-podcasts") } else { crate::tr!("nav-search-music") };
+        let hint = if !app.music_mode {
+            "Search YouTube"
+        } else if app.show_podcasts {
+            crate::tr!("nav-search-podcasts")
+        } else {
+            crate::tr!("nav-search-music")
+        };
         let edit = ui.put(
             inner,
             egui::TextEdit::singleline(&mut app.search_text)
@@ -1322,22 +1472,25 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         if edit.gained_focus() && app.search_text.trim().is_empty() && app.logged_in {
             app.suggest_due = Some(ui.input(|i| i.time));
         }
-        // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
-        let busy = app.recognize.busy();
-        let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
-        let name = if busy { crate::tr!("recognize-cancel") } else { crate::tr!("recognize-overline") };
-        let resp = named(ui.interact(b, ui.scope_id().with("search-recognize"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-        if h > 0.0 {
-            ui.painter().circle_filled(b.center(), 15.0, theme::glass(0.10 * h));
-        }
-        let fg = if busy { app.accent_color() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) };
-        icon_at(ui, b.center(), icon::HEADPHONES, 16.0, fg);
-        if resp.clicked() {
-            super::recognize::toggle(app);
+        // Recognize song (Music mode only), at the box's end.
+        if app.music_mode {
+            let busy = app.recognize.busy();
+            let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
+            let name = if busy { crate::tr!("recognize-cancel") } else { crate::tr!("recognize-overline") };
+            let resp = named(ui.interact(b, ui.scope_id().with("search-recognize"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+            if h > 0.0 {
+                ui.painter().circle_filled(b.center(), 15.0, theme::glass(0.10 * h));
+            }
+            let fg = if busy { app.accent_color() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) };
+            icon_at(ui, b.center(), icon::HEADPHONES, 16.0, fg);
+            if resp.clicked() {
+                super::recognize::toggle(app);
+            }
         }
         if clearable {
-            let x = Rect::from_center_size(pos2(rect.right() - 57.0, rect.center().y), Vec2::splat(30.0));
+            let clear_inset = if app.music_mode { 57.0 } else { 25.0 };
+            let x = Rect::from_center_size(pos2(rect.right() - clear_inset, rect.center().y), Vec2::splat(30.0));
             let resp = named(ui.interact(x, ui.scope_id().with("search-clear"), Sense::click()), crate::tr!("nav-clear-search")).on_hover_cursor(egui::CursorIcon::PointingHand);
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
             if h > 0.0 {
@@ -1372,12 +1525,22 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 app.suggestions = Default::default();
                 app.actions.push(Action::Open(target));
             } else if let Some(link) = link::parse(&q) {
-                // As it was with Enter, not since.
-                let shift = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
-                app.actions.push(Action::OpenLink(link, shift));
+                if !app.music_mode
+                    && let Link::Song { id, .. } = link
+                {
+                    app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(id))));
+                } else {
+                    // As it was with Enter, not since.
+                    let shift = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Enter, pressed: true, modifiers, .. } if modifiers.shift)));
+                    app.actions.push(Action::OpenLink(link, shift));
+                }
             } else if !q.is_empty() {
                 app.suggestions = Default::default();
-                app.actions.push(Action::Go(Page::Search(q)));
+                if !app.music_mode || matches!(app.page, Page::YouTube(_)) {
+                    app.actions.push(Action::Go(Page::YouTube(super::YtPage::Search(q))));
+                } else {
+                    app.actions.push(Action::Go(Page::Search(q)));
+                }
             }
         }
 
@@ -1386,6 +1549,152 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             if !in_notch {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
+                // YouTube Notifications Bell button (crisp monochrome vector bell) + inbox popover
+                if !app.music_mode && app.logged_in {
+                    ui.add_space(4.0);
+                    let bell_resp = ui
+                        .scope(|ui| {
+                            let v = ui.visuals_mut();
+                            v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                            v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                            v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(22);
+                            v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                            v.widgets.active.weak_bg_fill = Color32::from_white_alpha(30);
+                            v.widgets.open.weak_bg_fill = Color32::from_white_alpha(28);
+                            v.widgets.inactive.corner_radius = egui::CornerRadius::same(18);
+                            v.widgets.hovered.corner_radius = egui::CornerRadius::same(18);
+                            v.widgets.active.corner_radius = egui::CornerRadius::same(18);
+                            v.widgets.open.corner_radius = egui::CornerRadius::same(18);
+                            ui.spacing_mut().button_padding = vec2(10.0, 8.0);
+                            ui.menu_button("   ", |ui| {
+                                ui.set_min_width(476.0);
+                                ui.set_max_width(476.0);
+                                ui.add_space(2.0);
+                                ui.horizontal(|ui| {
+                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new("Notifications").size(16.0).color(Color32::WHITE));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.add_space(4.0);
+                                        if ui
+                                            .add(
+                                                egui::Button::new(egui::RichText::new("↻").size(16.0).color(Color32::from_gray(210)))
+                                                    .frame(false),
+                                            )
+                                            .on_hover_text("Refresh notifications")
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            app.yt.notifications_loading = true;
+                                            app.backend.request(crate::backend::Req::YtNotifications);
+                                        }
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                ui.separator();
+                                if app.yt.notifications.is_empty() && !app.yt.notifications_loading && !app.yt.notifications_requested {
+                                    app.yt.notifications_requested = true;
+                                    app.yt.notifications_loading = true;
+                                    app.backend.request(crate::backend::Req::YtNotifications);
+                                }
+                                if app.yt.notifications_loading && app.yt.notifications.is_empty() {
+                                    ui.add_space(48.0);
+                                    ui.vertical_centered(|ui| {
+                                        ui.add(egui::Spinner::new().size(26.0));
+                                    });
+                                    ui.add_space(48.0);
+                                } else if app.yt.notifications.is_empty() {
+                                    ui.add_space(44.0);
+                                    ui.vertical_centered(|ui| {
+                                        let (br, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
+                                        paint_bell_icon(ui.painter(), br.center(), Color32::from_gray(120), false);
+                                        ui.add_space(10.0);
+                                        ui.label(egui::RichText::new("Your notifications live here").size(15.5).strong().color(Color32::from_gray(230)));
+                                        ui.add_space(4.0);
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new("Subscribe to your favorite channels to get notified about their latest videos.")
+                                                    .size(13.0)
+                                                    .color(Color32::from_gray(155)),
+                                            )
+                                            .wrap(),
+                                        );
+                                    });
+                                    ui.add_space(44.0);
+                                } else {
+                                    egui::ScrollArea::vertical().id_salt("yt-notif-scroll").max_height(500.0).show(ui, |ui| {
+                                        let items = app.yt.notifications.clone();
+                                        let mut last_sec: Option<String> = None;
+                                        for n in &items {
+                                            if n.section != last_sec {
+                                                if last_sec.is_some() {
+                                                    ui.separator();
+                                                }
+                                                if let Some(sec) = &n.section {
+                                                    ui.add_space(6.0);
+                                                    ui.horizontal(|ui| {
+                                                        ui.add_space(12.0);
+                                                        ui.label(egui::RichText::new(sec).size(13.0).color(Color32::from_gray(175)));
+                                                    });
+                                                    ui.add_space(4.0);
+                                                }
+                                                last_sec = n.section.clone();
+                                            }
+                                            let row_w = ui.available_width();
+                                            let (rrect, rresp) = ui.allocate_exact_size(vec2(row_w, 82.0), Sense::click());
+                                            if rresp.hovered() {
+                                                ui.painter().rect_filled(rrect, egui::CornerRadius::same(8), Color32::from_white_alpha(16));
+                                            }
+                                            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rrect.shrink2(vec2(8.0, 8.0))));
+                                            child.horizontal_top(|ui| {
+                                                // Unread blue dot (only when unread, always reserves alignment slot)
+                                                let (dot_r, _) = ui.allocate_exact_size(vec2(10.0, 48.0), Sense::hover());
+                                                if !n.read {
+                                                    ui.painter().circle_filled(dot_r.center(), 2.5, Color32::from_rgb(62, 166, 255));
+                                                }
+                                                // Circular 48x48 channel avatar
+                                                let (av_r, _) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
+                                                if let Some(av) = &n.avatar {
+                                                    egui::Image::from_uri(av).corner_radius(egui::CornerRadius::same(24)).paint_at(ui, av_r);
+                                                } else {
+                                                    ui.painter().circle_filled(av_r.center(), 24.0, Color32::from_gray(45));
+                                                }
+                                                ui.add_space(10.0);
+                                                // Message + timestamp in middle
+                                                let thumb_reserve = if n.thumbnail.is_some() { 96.0 } else { 4.0 };
+                                                let text_w = (ui.available_width() - thumb_reserve).max(140.0);
+                                                ui.allocate_ui(vec2(text_w, 66.0), |ui| {
+                                                    ui.vertical(|ui| {
+                                                        ui.add(egui::Label::new(egui::RichText::new(&n.title).size(13.5).color(Color32::from_gray(240))).wrap());
+                                                        if !n.time_text.is_empty() {
+                                                            ui.add_space(3.0);
+                                                            ui.label(egui::RichText::new(&n.time_text).size(12.0).color(Color32::from_gray(165)));
+                                                        }
+                                                    });
+                                                });
+                                                // Right-side 86x48 rounded video thumbnail
+                                                if let Some(th) = &n.thumbnail {
+                                                    ui.add_space(8.0);
+                                                    let (th_r, _) = ui.allocate_exact_size(vec2(86.0, 48.0), Sense::hover());
+                                                    egui::Image::from_uri(th).corner_radius(egui::CornerRadius::same(6)).paint_at(ui, th_r);
+                                                }
+                                            });
+                                            if rresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                                && let Some(vid) = &n.video_id
+                                            {
+                                                app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(vid.clone()))));
+                                                ui.close();
+                                            }
+                                            ui.add_space(2.0);
+                                        }
+                                    });
+                                }
+                            })
+                        })
+                        .inner;
+                    let has_unread = app.yt.notifications.iter().any(|n| !n.read);
+                    paint_bell_icon(ui.painter(), bell_resp.response.rect.center(), Color32::from_gray(238), has_unread);
+                    bell_resp.response.on_hover_text("Notifications");
+                }
             }
             if app.loading {
                 ui.add_space(10.0);
@@ -1394,6 +1703,27 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         });
         back.rect
     }).inner
+}
+
+/// Draw YouTube's crisp monochrome outline notification bell icon (no color emoji).
+fn paint_bell_icon(painter: &egui::Painter, c: Pos2, color: Color32, has_unread: bool) {
+    let stroke = egui::Stroke::new(1.6, color);
+    let mut pts = Vec::with_capacity(14);
+    pts.push(pos2(c.x - 7.5, c.y + 4.5));
+    pts.push(pos2(c.x - 5.6, c.y + 2.2));
+    pts.push(pos2(c.x - 5.4, c.y - 2.0));
+    for i in 0..=6 {
+        let a = std::f32::consts::PI + (i as f32 / 6.0) * std::f32::consts::PI;
+        pts.push(pos2(c.x + a.cos() * 5.4, c.y - 2.0 + a.sin() * 5.4));
+    }
+    pts.push(pos2(c.x + 5.6, c.y + 2.2));
+    pts.push(pos2(c.x + 7.5, c.y + 4.5));
+    painter.add(egui::Shape::closed_line(pts, stroke));
+    painter.circle_filled(pos2(c.x, c.y - 8.2), 1.3, color);
+    painter.line_segment([pos2(c.x - 2.0, c.y + 7.2), pos2(c.x + 2.0, c.y + 7.2)], stroke);
+    if has_unread {
+        painter.circle_filled(pos2(c.x + 6.5, c.y - 5.5), 3.2, Color32::from_rgb(255, 35, 35));
+    }
 }
 
 /// The account button: the picture, or the name's first letter, or a person when signed
@@ -1553,7 +1883,11 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                             if pick(&resp) {
                                 app.suggestions = Default::default();
                                 app.search_focused = false;
-                                app.actions.push(Action::Go(Page::Search(term)));
+                                if !app.music_mode {
+                                    app.actions.push(Action::Go(Page::YouTube(super::YtPage::Search(term))));
+                                } else {
+                                    app.actions.push(Action::Go(Page::Search(term)));
+                                }
                                 picked = true;
                                 break;
                             }

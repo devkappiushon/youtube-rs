@@ -32,6 +32,80 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     ui.set_opacity(0.15 + 0.85 * t);
     let page = app.page.clone();
     let insets = app.page_insets;
+    // Sticky two-column playlist pages (Liked videos, Watch later, Playlist detail) manage
+    // their own right-column scroll area so the left gradient hero card stays pinned.
+    if let Page::YouTube(yt_page @ (super::YtPage::LikedVideos | super::YtPage::WatchLater | super::YtPage::Playlist(_))) = &page {
+        ui.add_space(insets[0]);
+        let nav = match yt_page {
+            super::YtPage::Playlist(_) => {
+                let detail = app.yt.playlist_detail.clone();
+                super::youtube::show_playlist_detail(
+                    ui,
+                    &detail,
+                    &mut app.yt.playlist_filter,
+                    app.yt.loading_feed,
+                    "Playlist",
+                    Color32::from_rgb(56, 62, 78),
+                )
+            }
+            super::YtPage::WatchLater => {
+                if !app.logged_in {
+                    ui.heading("Watch later");
+                    ui.label("Sign in with Google in Settings › Account to see your Watch later playlist.");
+                    super::youtube::YtNav::None
+                } else {
+                    let detail = app.yt.watch_later.clone();
+                    super::youtube::show_playlist_detail(
+                        ui,
+                        &detail,
+                        &mut app.yt.playlist_filter,
+                        app.yt.loading_feed,
+                        "Watch later",
+                        Color32::from_rgb(24, 92, 68),
+                    )
+                }
+            }
+            super::YtPage::LikedVideos => {
+                if !app.logged_in {
+                    ui.heading("Liked videos");
+                    ui.label("Sign in with Google in Settings › Account to see your Liked videos.");
+                    super::youtube::YtNav::None
+                } else {
+                    let detail = app.yt.liked_videos.clone();
+                    super::youtube::show_playlist_detail(
+                        ui,
+                        &detail,
+                        &mut app.yt.playlist_filter,
+                        app.yt.loading_feed,
+                        "Liked videos",
+                        Color32::from_rgb(86, 78, 62),
+                    )
+                }
+            }
+            _ => super::youtube::YtNav::None,
+        };
+        match nav {
+            super::youtube::YtNav::Watch(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(id)))),
+            super::youtube::YtNav::Channel(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Channel(id)))),
+            super::youtube::YtNav::PlayQueue { title, videos, shuffle } => {
+                if let Some(first) = app.yt.start_queue(title, videos, shuffle) {
+                    app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(first))));
+                }
+            }
+            super::youtube::YtNav::LoadMore(tok) if !app.yt.loading_feed && app.yt.last_continuation.as_deref() != Some(tok.as_str()) => {
+                app.yt.loading_feed = true;
+                app.yt.last_continuation = Some(tok.clone());
+                match yt_page {
+                    super::YtPage::Playlist(id) => app.backend.request(crate::backend::Req::YtPlaylist { id: id.clone(), continuation: Some(tok) }),
+                    super::YtPage::WatchLater => app.backend.request(crate::backend::Req::YtWatchLater(Some(tok))),
+                    super::YtPage::LikedVideos => app.backend.request(crate::backend::Req::YtLikedVideos(Some(tok))),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+        return;
+    }
     if page == Page::Home && app.look().app.scrollbar_home_hidden {
         let bar = &mut ui.spacing_mut().scroll;
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
@@ -59,6 +133,171 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
+            Page::YouTube(yt_page) => {
+                let nav = match yt_page {
+                    super::YtPage::Home => {
+                        let feed = app.yt.home.clone();
+                        super::youtube::show_feed(ui, "YouTube", &feed, &mut app.yt, &app.backend)
+                    }
+                    super::YtPage::Shorts => {
+                        let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+                        let nav = super::youtube::show_shorts_player(ui, &mut app.yt, &app.backend, use_gl);
+                        if app.yt.shorts_comments_open
+                            && let Some(vid) = app.yt.active_video_id.clone()
+                        {
+                            ui.add_space(12.0);
+                            ui.separator();
+                            ui.strong("Comments");
+                            ui.add_space(6.0);
+                            super::comments::panel_for(app, ui, &vid);
+                        }
+                        nav
+                    }
+                    super::YtPage::Subscriptions => {
+                        if !app.logged_in {
+                            ui.heading("Subscriptions");
+                            ui.label("Sign in with Google in Settings › Account to see your Subscriptions.");
+                            super::youtube::YtNav::None
+                        } else {
+                            let feed = app.yt.subs.clone();
+                            super::youtube::show_feed(ui, "Subscriptions", &feed, &mut app.yt, &app.backend)
+                        }
+                    }
+                    super::YtPage::History => {
+                        if !app.logged_in {
+                            ui.heading("Watch history");
+                            ui.label("Sign in with Google in Settings › Account to see your Watch History.");
+                            super::youtube::YtNav::None
+                        } else {
+                            super::youtube::show_history(ui, &mut app.yt, &app.backend)
+                        }
+                    }
+                    super::YtPage::Playlists => {
+                        if !app.logged_in {
+                            ui.heading("Playlists");
+                            ui.label("Sign in with Google in Settings › Account to see your Playlists.");
+                            super::youtube::YtNav::None
+                        } else {
+                            super::youtube::show_playlists(ui, &app.yt)
+                        }
+                    }
+                    super::YtPage::Playlist(_) => {
+                        let detail = app.yt.playlist_detail.clone();
+                        super::youtube::show_playlist_detail(
+                            ui,
+                            &detail,
+                            &mut app.yt.playlist_filter,
+                            app.yt.loading_feed,
+                            "Playlist",
+                            Color32::from_rgb(38, 42, 52),
+                        )
+                    }
+                    super::YtPage::WatchLater => {
+                        if !app.logged_in {
+                            ui.heading("Watch later");
+                            ui.label("Sign in with Google in Settings › Account to see your Watch later playlist.");
+                            super::youtube::YtNav::None
+                        } else {
+                            let detail = app.yt.watch_later.clone();
+                            super::youtube::show_playlist_detail(
+                                ui,
+                                &detail,
+                                &mut app.yt.playlist_filter,
+                                app.yt.loading_feed,
+                                "Watch later",
+                                Color32::from_rgb(20, 62, 46),
+                            )
+                        }
+                    }
+                    super::YtPage::LikedVideos => {
+                        if !app.logged_in {
+                            ui.heading("Liked videos");
+                            ui.label("Sign in with Google in Settings › Account to see your Liked videos.");
+                            super::youtube::YtNav::None
+                        } else {
+                            let detail = app.yt.liked_videos.clone();
+                            super::youtube::show_playlist_detail(
+                                ui,
+                                &detail,
+                                &mut app.yt.playlist_filter,
+                                app.yt.loading_feed,
+                                "Liked videos",
+                                Color32::from_rgb(56, 52, 42),
+                            )
+                        }
+                    }
+                    super::YtPage::Search(q) => {
+                        ui.horizontal_wrapped(|ui| {
+                            for f in super::youtube::SearchFilter::ALL {
+                                let selected = app.yt.search_filter == f;
+                                if ui.add(egui::Button::new(f.label()).selected(selected)).clicked() && !selected {
+                                    app.yt.search_filter = f;
+                                    app.yt.loading_feed = true;
+                                    app.yt.last_continuation = None;
+                                    app.backend.request(crate::backend::Req::YtSearch {
+                                        query: q.clone(),
+                                        params: f.params().map(str::to_owned),
+                                        continuation: None,
+                                    });
+                                }
+                            }
+                        });
+                        ui.add_space(6.0);
+                        let feed = app.yt.search.clone();
+                        super::youtube::show_feed(ui, &format!("Search: {q}"), &feed, &mut app.yt, &app.backend)
+                    }
+                    super::YtPage::Watch(id) => {
+                        let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+                        let nav = super::youtube::show_watch(ui, &mut app.yt, &app.backend, use_gl);
+                        ui.add_space(12.0);
+                        ui.separator();
+                        ui.strong("Comments");
+                        ui.add_space(6.0);
+                        super::comments::panel_for(app, ui, id);
+                        nav
+                    }
+                    super::YtPage::Channel(_) => super::youtube::show_channel(ui, &mut app.yt, &app.backend),
+                };
+                match nav {
+                    super::youtube::YtNav::None => {}
+                    super::youtube::YtNav::Home => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home))),
+                    super::youtube::YtNav::Watch(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(id)))),
+                    super::youtube::YtNav::Channel(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Channel(id)))),
+                    super::youtube::YtNav::Playlist(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Playlist(id)))),
+                    super::youtube::YtNav::PlayQueue { title, videos, shuffle } => {
+                        if let Some(first) = app.yt.start_queue(title, videos, shuffle) {
+                            app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(first))));
+                        }
+                    }
+                    super::youtube::YtNav::ToggleFullscreen => {
+                        let next = !app.fullscreen;
+                        app.set_fullscreen(ui.ctx(), next);
+                    }
+                    super::youtube::YtNav::Chip(tok) => {
+                        if matches!(yt_page, super::YtPage::Home) {
+                            app.yt.loading_feed = true;
+                            app.backend.request(crate::backend::Req::YtHome(tok));
+                        } else if matches!(yt_page, super::YtPage::Playlists) {
+                            app.yt.loading_feed = true;
+                            app.backend.request(crate::backend::Req::YtPlaylists(tok));
+                        }
+                    }
+                    super::youtube::YtNav::LoadMore(tok) => {
+                        app.yt.loading_feed = true;
+                        match yt_page {
+                            super::YtPage::Home => app.backend.request(crate::backend::Req::YtHome(Some(tok))),
+                            super::YtPage::Shorts => app.backend.request(crate::backend::Req::YtShorts(Some(tok))),
+                            super::YtPage::Subscriptions => app.backend.request(crate::backend::Req::YtSubscriptions(Some(tok))),
+                            super::YtPage::History => app.backend.request(crate::backend::Req::YtHistory { query: None, continuation: Some(tok) }),
+                            super::YtPage::Playlists => app.backend.request(crate::backend::Req::YtPlaylists(Some(tok))),
+                            super::YtPage::WatchLater => app.backend.request(crate::backend::Req::YtWatchLater(Some(tok))),
+                            super::YtPage::LikedVideos => app.backend.request(crate::backend::Req::YtLikedVideos(Some(tok))),
+                            super::YtPage::Search(q) => app.backend.request(crate::backend::Req::YtSearch { query: q.clone(), params: None, continuation: Some(tok) }),
+                            _ => {}
+                        }
+                    }
+                }
+            }
         }
         ui.add_space(40.0 + insets[1]);
     });
@@ -77,6 +316,44 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             {
                 h.loading_more = Some(now);
                 app.backend.request(crate::backend::Req::HomeMore(token));
+            }
+        }
+    }
+    // Automatic infinite scroll on all YouTube feeds (no manual "Load more" click needed).
+    if let Page::YouTube(yt_page) = &page {
+        let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
+        if remaining < 700.0 && !app.yt.loading_feed {
+            let next_tok = match yt_page {
+                super::YtPage::Home => app.yt.home.continuation.clone(),
+                super::YtPage::Shorts => app.yt.shorts.continuation.clone(),
+                super::YtPage::Subscriptions => app.yt.subs.continuation.clone(),
+                super::YtPage::History => app.yt.history.continuation.clone(),
+                super::YtPage::Playlists => app.yt.playlists.continuation.clone(),
+                super::YtPage::Playlist(_) => app.yt.playlist_detail.continuation.clone(),
+                super::YtPage::WatchLater => app.yt.watch_later.continuation.clone(),
+                super::YtPage::LikedVideos => app.yt.liked_videos.continuation.clone(),
+                super::YtPage::Search(_) => app.yt.search.continuation.clone(),
+                super::YtPage::Channel(_) => app.yt.channel.as_ref().and_then(|c| c.continuation.clone()),
+                super::YtPage::Watch(_) => None,
+            };
+            if let Some(tok) = next_tok
+                && app.yt.last_continuation.as_deref() != Some(tok.as_str())
+            {
+                app.yt.loading_feed = true;
+                app.yt.last_continuation = Some(tok.clone());
+                match yt_page {
+                    super::YtPage::Home => app.backend.request(crate::backend::Req::YtHome(Some(tok))),
+                    super::YtPage::Shorts => app.backend.request(crate::backend::Req::YtShorts(Some(tok))),
+                    super::YtPage::Subscriptions => app.backend.request(crate::backend::Req::YtSubscriptions(Some(tok))),
+                    super::YtPage::History => app.backend.request(crate::backend::Req::YtHistory { query: None, continuation: Some(tok) }),
+                    super::YtPage::Playlists => app.backend.request(crate::backend::Req::YtPlaylists(Some(tok))),
+                    super::YtPage::Playlist(id) => app.backend.request(crate::backend::Req::YtPlaylist { id: id.clone(), continuation: Some(tok) }),
+                    super::YtPage::WatchLater => app.backend.request(crate::backend::Req::YtWatchLater(Some(tok))),
+                    super::YtPage::LikedVideos => app.backend.request(crate::backend::Req::YtLikedVideos(Some(tok))),
+                    super::YtPage::Search(q) => app.backend.request(crate::backend::Req::YtSearch { query: q.clone(), params: None, continuation: Some(tok) }),
+                    super::YtPage::Channel(id) => app.backend.request(crate::backend::Req::YtChannel { id: id.clone(), params: None, continuation: Some(tok) }),
+                    super::YtPage::Watch(_) => {}
+                }
             }
         }
     }

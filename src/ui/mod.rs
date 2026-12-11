@@ -53,6 +53,8 @@ mod undo;
 mod vector;
 mod wheel;
 mod widgets;
+mod youtube;
+pub use youtube::{YoutubeState, YtPage};
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -95,6 +97,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// Native YouTube video mode (www.youtube.com + libmpv).
+    YouTube(YtPage),
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -483,6 +487,9 @@ type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
     backend: Backend,
+    yt: YoutubeState,
+    yt_repaint_bound: bool,
+    pub(super) music_mode: bool,
     audio: AudioHandle,
     ch: Channels,
     media: Option<Media>,
@@ -1194,6 +1201,9 @@ impl App {
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let mut app = Self {
             backend,
+            yt: YoutubeState::default(),
+            yt_repaint_bound: false,
+            music_mode: get("music_mode").is_some_and(|v| v == "1"),
             audio,
             ch,
             media,
@@ -1384,7 +1394,7 @@ impl App {
             disable_rtss,
             app_icon,
             tray: None,
-            window_title: "YT Music".to_owned(),
+            window_title: if get("music_mode").is_some_and(|v| v == "1") { "YT Music" } else { "YouTube" }.to_owned(),
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             media_controls: get("media_controls").is_none_or(|v| v == "1"),
             notifier: None,
@@ -1562,9 +1572,12 @@ impl App {
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
         app.load_kept_downloaded();
-        // Settings › Open on: in place, not a visit (nothing to go back to), and without
-        // the page transition.
-        if start != Page::Home {
+        // Default to YouTube Home unless the user explicitly switched to Music mode.
+        if !app.music_mode {
+            app.page = Page::YouTube(YtPage::Home);
+            app.page_loaded();
+            app.page_changed = 0.0;
+        } else if start != Page::Home {
             app.page = start;
             app.page_loaded();
             app.page_changed = 0.0;
@@ -1572,7 +1585,9 @@ impl App {
         // Dev hooks: YTM_SMOKE="query" searches and plays the first song ("id:<videoId>[,<videoId>…]"
         // plays that video; with YTM_VIDEO, shown as a video); YTM_SEARCH
         // only searches; YTM_PAGE opens a page; YTM_NOWPLAYING opens the overlay.
-        if let Some(s) = get(SESSION_KEY).filter(|_| std::env::var_os("YTM_SMOKE").is_none()) {
+        if app.music_mode
+            && let Some(s) = get(SESSION_KEY).filter(|_| std::env::var_os("YTM_SMOKE").is_none())
+        {
             app.restore_session(&s);
             app.resume_on_open_pending = app.resume_on_open && app.resume_at.is_some();
         }
@@ -1828,6 +1843,53 @@ impl App {
             Page::Library(LibTab::Downloads) => {
                 self.read_downloads();
                 self.all_downloaded.clear();
+                None
+            }
+            Page::YouTube(YtPage::Home) => {
+                self.yt.loading_feed = true;
+                Some(Req::YtHome(None))
+            }
+            Page::YouTube(YtPage::Shorts) => {
+                self.yt.loading_feed = true;
+                Some(Req::YtShorts(None))
+            }
+            Page::YouTube(YtPage::Subscriptions) if self.logged_in => {
+                self.yt.loading_feed = true;
+                Some(Req::YtSubscriptions(None))
+            }
+            Page::YouTube(YtPage::History) if self.logged_in => {
+                self.yt.loading_feed = true;
+                Some(Req::YtHistory { query: None, continuation: None })
+            }
+            Page::YouTube(YtPage::Playlists) if self.logged_in => {
+                self.yt.loading_feed = true;
+                Some(Req::YtPlaylists(None))
+            }
+            Page::YouTube(YtPage::Playlist(id)) => {
+                self.yt.playlist_detail = Default::default();
+                self.yt.loading_feed = true;
+                Some(Req::YtPlaylist { id: id.clone(), continuation: None })
+            }
+            Page::YouTube(YtPage::WatchLater) if self.logged_in => {
+                self.yt.loading_feed = true;
+                Some(Req::YtWatchLater(None))
+            }
+            Page::YouTube(YtPage::LikedVideos) if self.logged_in => {
+                self.yt.loading_feed = true;
+                Some(Req::YtLikedVideos(None))
+            }
+            Page::YouTube(YtPage::Search(q)) => {
+                self.yt.loading_feed = true;
+                Some(Req::YtSearch { query: q.clone(), params: self.yt.search_filter.params().map(str::to_owned), continuation: None })
+            }
+            Page::YouTube(YtPage::Watch(id)) => {
+                // Pause music audio if it was playing so YouTube video has clean audio.
+                self.audio.send(crate::audio::AudioCmd::Pause);
+                self.yt.open_watch(id, &self.backend);
+                None
+            }
+            Page::YouTube(YtPage::Channel(id)) => {
+                self.yt.open_channel(id, &self.backend);
                 None
             }
             Page::Library(_) if self.logged_in => Some(Req::Library),
@@ -2188,6 +2250,27 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+        if !self.yt_repaint_bound {
+            self.yt.bind_repaint(ctx.clone());
+            self.yt_repaint_bound = true;
+        }
+        if !self.music_mode && self.logged_in && !self.yt.guide_requested {
+            self.yt.guide_requested = true;
+            self.backend.request(Req::YtGuide);
+            self.backend.request(Req::YtPlaylists(None));
+        }
+        self.yt.tick();
+        if let Some(next_id) = self.yt.pending_watch.take() {
+            self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(next_id))));
+        }
+        if let Some(report_url) = self.yt.pending_report_url.take()
+            && self.logged_in
+        {
+            self.backend.request(Req::YtReportWatch(report_url));
+        }
+        if let Some(msg) = self.yt.saved_toast.take() {
+            self.toast(msg);
+        }
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         theme::set_rubber_band(ctx, self.rubber_band);
@@ -2447,9 +2530,28 @@ impl eframe::App for App {
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen
         // with nothing in it (#239).
-        if self.fullscreen && !(self.np_open && self.current().is_some()) && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
+        let watching_yt = matches!(self.page, Page::YouTube(YtPage::Watch(_) | YtPage::Shorts));
+        if self.yt.os_pip {
+            let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+            youtube::show_os_pip(ui, &mut self.yt, use_gl);
+            return;
+        }
+        if self.fullscreen && !(self.np_open && self.current().is_some()) && !watching_yt && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
             self.set_fullscreen(&ctx, false);
         }
+        if !watching_yt {
+            let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+            if let youtube::YtNav::Watch(id) = youtube::show_mini_player(&ctx, &mut self.yt, use_gl) {
+                self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(id))));
+            }
+        }
+        if self.yt.hover_video_id.is_some()
+            && !matches!(self.page, Page::YouTube(YtPage::Home | YtPage::Subscriptions | YtPage::Search(_) | YtPage::Channel(_)))
+        {
+            self.yt.stop_hover();
+        }
+        youtube::show_save_dialog(&ctx, &mut self.yt, &self.backend);
+        youtube::show_rich_toast(&ctx, &mut self.yt);
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
@@ -2598,7 +2700,8 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !self.fullscreen {
+        let show_music_bar = !self.fullscreen && self.music_mode;
+        if show_music_bar {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -2968,6 +3071,7 @@ impl eframe::App for App {
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
+        storage.set_string("music_mode", b(self.music_mode));
         storage.set_string("youtube_links", b(self.youtube_links));
         storage.set_string("hidden_home_sections", serde_json::to_string(&self.hidden_home).unwrap_or_default());
         // Pretend versions (dev hook) mustn't decide the real "what's new".

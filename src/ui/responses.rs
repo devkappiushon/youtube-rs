@@ -84,6 +84,19 @@ impl App {
             }
         }
         while let Ok(ev) = self.ch.media_rx.try_recv() {
+            if !self.music_mode {
+                if let Some(p) = &self.yt.player {
+                    match ev {
+                        MediaControlEvent::Play => { let _ = p.set_paused(false); }
+                        MediaControlEvent::Pause | MediaControlEvent::Stop => { let _ = p.set_paused(true); }
+                        MediaControlEvent::Toggle => { let _ = p.toggle_pause(); }
+                        MediaControlEvent::Raise => self.show_window(ctx),
+                        MediaControlEvent::Quit => self.quit(ctx),
+                        _ => {}
+                    }
+                }
+                continue;
+            }
             match ev {
                 MediaControlEvent::Play | MediaControlEvent::Pause if self.jam.guest() => self.toggle(),
                 MediaControlEvent::Play if self.resume_at.is_some() => self.toggle(),
@@ -238,6 +251,9 @@ impl App {
     }
 
     fn on_resp(&mut self, r: Resp, now: f64) {
+        if self.yt.on_resp(&r) {
+            return;
+        }
         match r {
             Resp::Home(page) => self.on_home(page),
             Resp::HomeMore(page) => {
@@ -885,6 +901,28 @@ impl App {
             }
             Resp::Reachable(_) => {}
             Resp::Offline => self.on_offline(None),
+            Resp::YtHome { .. }
+            | Resp::YtShorts { .. }
+            | Resp::YtSubscriptions { .. }
+            | Resp::YtGuide(_)
+            | Resp::YtHistory { .. }
+            | Resp::YtWatchLater { .. }
+            | Resp::YtLikedVideos { .. }
+            | Resp::YtPlaylists { .. }
+            | Resp::YtPlaylist { .. }
+            | Resp::YtSearch { .. }
+            | Resp::YtWatch(_)
+            | Resp::YtPlaybackPlan(_)
+            | Resp::YtHoverPlan { .. }
+            | Resp::YtChannel { .. }
+            | Resp::YtSubscribed { .. }
+            | Resp::YtRated { .. }
+            | Resp::YtDislikes { .. }
+            | Resp::YtSavedToPlaylist { .. }
+            | Resp::YtPlaylistCreated { .. }
+            | Resp::YtNotifications(_)
+            | Resp::YtLiveChat(_)
+            | Resp::YtDownloaded { .. } => {}
         }
     }
 

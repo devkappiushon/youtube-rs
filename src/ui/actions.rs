@@ -732,6 +732,30 @@ impl App {
             )
         });
         let (space, back, fwd, next, prev, lyr, queue, like, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
+        // In YouTube mode, don't let music shortcuts (Space, arrows, L, Q, etc.) hijack
+        // playback or start the background music engine.
+        if !self.music_mode {
+            let toggle_sidebar = !editing && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B));
+            if toggle_sidebar {
+                self.sidebar_collapsed = !self.sidebar_collapsed;
+            }
+            if quit {
+                self.quit(ctx);
+                return;
+            }
+            if esc && self.fullscreen {
+                self.set_fullscreen(ctx, false);
+            } else if esc && self.settings_open {
+                self.settings_open = false;
+            } else if back {
+                self.nav_back(ctx);
+            } else if fwd {
+                self.nav_forward();
+            } else if refresh {
+                self.page_loaded();
+            }
+            return;
+        }
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.

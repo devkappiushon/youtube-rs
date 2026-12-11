@@ -19,7 +19,7 @@ use crate::lyrics::{self, LyricsSet};
 use crate::model::{self, Card, Target, Thumb, Track, sized};
 use crate::stream::{self, Shared};
 use crate::innertube::Want;
-use crate::{innertube, jsc, webmusic, ytdlp, ytm, ytmapi};
+use crate::{innertube, jsc, webmusic, yt, ytdlp, ytm, ytmapi};
 
 #[derive(Default)]
 pub struct UnlikeVersions {
@@ -172,6 +172,30 @@ pub enum Req {
     Logout,
     /// Whether YouTube Music can be reached now, asked while a page says it can't (#366).
     Reachable,
+    // ---- Core YouTube (www.youtube.com WEB InnerTube + libmpv)
+    YtHome(Option<String>),
+    YtShorts(Option<String>),
+    YtSubscriptions(Option<String>),
+    YtGuide,
+    YtHistory { query: Option<String>, continuation: Option<String> },
+    YtWatchLater(Option<String>),
+    YtLikedVideos(Option<String>),
+    YtPlaylists(Option<String>),
+    YtPlaylist { id: String, continuation: Option<String> },
+    YtSearch { query: String, params: Option<String>, continuation: Option<String> },
+    YtNotifications,
+    YtLiveChat(String),
+    YtWatch(String),
+    YtPlaybackPlan(String),
+    YtHoverPlan(String),
+    YtChannel { id: String, params: Option<String>, continuation: Option<String> },
+    YtSubscribe { channel_id: String, on: bool },
+    YtRate { video_id: String, like: Option<bool> },
+    YtDislikes(String),
+    YtSaveToPlaylist { playlist_id: String, video_id: String },
+    YtCreatePlaylist { title: String, video_id: String },
+    YtReportWatch(String),
+    YtDownload { video_id: String, title: String },
 }
 
 impl Req {
@@ -235,12 +259,30 @@ impl Req {
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
             Req::Reachable => crate::tr!("settings-network"),
+            Req::YtHome(_) => "YouTube Home",
+            Req::YtShorts(_) => "Shorts",
+            Req::YtSubscriptions(_) | Req::YtGuide => "Subscriptions",
+            Req::YtHistory { .. } => "History",
+            Req::YtWatchLater(_) => "Watch later",
+            Req::YtLikedVideos(_) => "Liked videos",
+            Req::YtPlaylists(_) | Req::YtPlaylist { .. } => "Playlists",
+            Req::YtSearch { .. } => "YouTube Search",
+            Req::YtNotifications => "Notifications",
+            Req::YtLiveChat(_) => "Live chat",
+            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) => "Watch",
+            Req::YtChannel { .. } => "Channel",
+            Req::YtSubscribe { .. } => "Subscribe",
+            Req::YtRate { .. } => "Rate video",
+            Req::YtDislikes(_) => "Dislikes",
+            Req::YtSaveToPlaylist { .. } | Req::YtCreatePlaylist { .. } => "Save to playlist",
+            Req::YtReportWatch(_) => "Watch history sync",
+            Req::YtDownload { .. } => "Download video",
         }
     }
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. })
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtDislikes(_) | Req::YtReportWatch(_) | Req::YtGuide | Req::YtHoverPlan(_))
     }
 }
 
@@ -650,6 +692,29 @@ pub enum Resp {
     LoadFailed { load: u64, failed: Box<Resp> },
     /// `Req::Reachable`'s answer.
     Reachable(bool),
+    // ---- Core YouTube responses
+    YtHome { page: yt::FeedPage, append: bool },
+    YtShorts { page: yt::FeedPage, append: bool },
+    YtSubscriptions { page: yt::FeedPage, append: bool },
+    YtGuide(Vec<yt::SubscribedChannel>),
+    YtHistory { page: yt::HistoryPage, append: bool },
+    YtWatchLater { page: yt::PlaylistDetail, append: bool },
+    YtLikedVideos { page: yt::PlaylistDetail, append: bool },
+    YtPlaylists { page: yt::PlaylistsPage, append: bool },
+    YtPlaylist { page: yt::PlaylistDetail, append: bool },
+    YtSearch { query: String, page: yt::FeedPage, append: bool },
+    YtWatch(Box<yt::WatchData>),
+    YtPlaybackPlan(Box<innertube::PlaybackPlan>),
+    YtHoverPlan { video_id: String, plan: Box<innertube::PlaybackPlan> },
+    YtChannel { data: Box<yt::ChannelData>, append: bool },
+    YtSubscribed { channel_id: String, on: bool },
+    YtRated { video_id: String, like: Option<bool> },
+    YtDislikes { video_id: String, dislikes: u64 },
+    YtSavedToPlaylist { playlist_id: String, video_id: String },
+    YtPlaylistCreated { playlist_id: String, title: String, video_id: String },
+    YtNotifications(Vec<yt::NotificationItem>),
+    YtLiveChat(yt::LiveChatPage),
+    YtDownloaded { path: String },
 }
 
 impl Resp {
@@ -2136,6 +2201,118 @@ impl Backend {
                     Resp::LoggedIn(false)
                 }
                 Req::Reachable => Resp::Reachable(ytmapi::reachable(&self.http()).await),
+                Req::YtHome(cont) => {
+                    let append = cont.is_some();
+                    Resp::YtHome { page: yt::home(api, cont.as_deref(), me).await?, append }
+                }
+                Req::YtShorts(cont) => {
+                    let append = cont.is_some();
+                    Resp::YtShorts { page: yt::shorts(api, cont.as_deref(), me).await?, append }
+                }
+                Req::YtSubscriptions(cont) => {
+                    let append = cont.is_some();
+                    Resp::YtSubscriptions { page: yt::subscriptions(api, cont.as_deref()).await?, append }
+                }
+                Req::YtGuide => Resp::YtGuide(yt::guide_subscriptions(api).await?),
+                Req::YtHistory { query, continuation } => {
+                    let append = continuation.is_some();
+                    Resp::YtHistory { page: yt::history(api, query.as_deref(), continuation.as_deref()).await?, append }
+                }
+                Req::YtWatchLater(cont) => {
+                    let append = cont.is_some();
+                    Resp::YtWatchLater { page: yt::playlist_detail(api, "VLWL", cont.as_deref(), true).await?, append }
+                }
+                Req::YtLikedVideos(cont) => {
+                    let append = cont.is_some();
+                    Resp::YtLikedVideos { page: yt::playlist_detail(api, "VLLL", cont.as_deref(), true).await?, append }
+                }
+                Req::YtPlaylists(cont) => {
+                    let append = cont.is_some();
+                    Resp::YtPlaylists { page: yt::playlists(api, cont.as_deref()).await?, append }
+                }
+                Req::YtPlaylist { id, continuation } => {
+                    let append = continuation.is_some();
+                    Resp::YtPlaylist { page: yt::playlist_detail(api, &id, continuation.as_deref(), me).await?, append }
+                }
+                Req::YtSearch { query, params, continuation } => {
+                    let append = continuation.is_some();
+                    let page = yt::search(api, &query, params.as_deref(), continuation.as_deref(), me).await?;
+                    Resp::YtSearch { query, page, append }
+                }
+                Req::YtNotifications => Resp::YtNotifications(yt::notifications(api).await?),
+                Req::YtLiveChat(tok) => Resp::YtLiveChat(yt::live_chat(api, &tok, me).await?),
+                Req::YtDownload { video_id, title } => {
+                    let dir = directories::UserDirs::new()
+                        .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
+                        .unwrap_or_else(|| self.data_dir.join("videos"))
+                        .join("yt-rs");
+                    std::fs::create_dir_all(&dir)?;
+                    let safe: String = title
+                        .chars()
+                        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' })
+                        .take(80)
+                        .collect();
+                    let safe = safe.trim();
+                    let name = if safe.is_empty() { video_id.as_str() } else { safe };
+                    let out_path = dir.join(format!("{name}.mp4"));
+                    let visitor = api.visitor_data(false).await.unwrap_or_default();
+                    let plan = innertube::playback_plan(&self.http(), &video_id, &visitor).await?;
+                    let vid = plan.pick_quality_index(1080);
+                    let url = plan.videos.get(vid).map(|v| v.url.clone()).ok_or_else(|| anyhow::anyhow!("no downloadable video format"))?;
+                    let bytes = self.http().get(&url).header("User-Agent", innertube::UA).timeout(std::time::Duration::from_secs(120)).send().await?.error_for_status()?.bytes().await?;
+                    std::fs::write(&out_path, &bytes)?;
+                    Resp::YtDownloaded { path: out_path.display().to_string() }
+                }
+                Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, me).await?)),
+                Req::YtPlaybackPlan(video_id) => {
+                    let visitor = api.visitor_data(false).await.unwrap_or_default();
+                    let plan = innertube::playback_plan(&self.http(), &video_id, &visitor).await?;
+                    Resp::YtPlaybackPlan(Box::new(plan))
+                }
+                Req::YtHoverPlan(video_id) => {
+                    let visitor = api.visitor_data(false).await.unwrap_or_default();
+                    let plan = innertube::playback_plan(&self.http(), &video_id, &visitor).await?;
+                    Resp::YtHoverPlan { video_id, plan: Box::new(plan) }
+                }
+                Req::YtChannel { id, params, continuation } => {
+                    let append = continuation.is_some();
+                    let data = yt::channel(api, &id, params.as_deref(), continuation.as_deref(), me).await?;
+                    Resp::YtChannel { data: Box::new(data), append }
+                }
+                Req::YtSubscribe { channel_id, on } => {
+                    yt::subscribe(api, &channel_id, on).await?;
+                    Resp::YtSubscribed { channel_id, on }
+                }
+                Req::YtRate { video_id, like } => {
+                    yt::rate_video(api, &video_id, like).await?;
+                    Resp::YtRated { video_id, like }
+                }
+                Req::YtDislikes(video_id) => {
+                    let url = format!("https://returnyoutubedislikeapi.com/votes?videoId={video_id}");
+                    let val: serde_json::Value = self
+                        .http()
+                        .get(&url)
+                        .timeout(std::time::Duration::from_secs(6))
+                        .send()
+                        .await?
+                        .error_for_status()?
+                        .json()
+                        .await?;
+                    let dislikes = val["dislikes"].as_u64().unwrap_or(0);
+                    Resp::YtDislikes { video_id, dislikes }
+                }
+                Req::YtSaveToPlaylist { playlist_id, video_id } => {
+                    yt::save_to_playlist(api, &playlist_id, &video_id).await?;
+                    Resp::YtSavedToPlaylist { playlist_id, video_id }
+                }
+                Req::YtCreatePlaylist { title, video_id } => {
+                    let playlist_id = yt::create_playlist(api, &title, &video_id).await?;
+                    Resp::YtPlaylistCreated { playlist_id, title, video_id }
+                }
+                Req::YtReportWatch(playback_url) => {
+                    let _ = yt::report_watch_history(api, &playback_url).await;
+                    return Ok(None);
+                }
             }))
         }
         .await;

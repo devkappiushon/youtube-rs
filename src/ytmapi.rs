@@ -13,8 +13,11 @@ use crate::locale::Locale;
 use crate::webmusic::{self, Session};
 
 const ORIGIN: &str = "https://music.youtube.com";
+const YT_ORIGIN: &str = "https://www.youtube.com";
 /// Used until the live version is read from music.youtube.com.
 const FALLBACK_VERSION: &str = "1.20261006.10.00";
+/// Used until the live WEB client version is read from www.youtube.com.
+const YT_FALLBACK_VERSION: &str = "2.20261006.00.00";
 /// How long a scraped client version (and visitor ID) is trusted before re-reading it.
 const REFRESH: Duration = Duration::from_secs(24 * 3600);
 /// Accepts YouTube's cookie consent, so anonymous requests get content, not a consent page.
@@ -32,6 +35,8 @@ struct Web {
 pub struct Api {
     file: PathBuf,
     web: tokio::sync::Mutex<Option<Web>>,
+    yt_file: PathBuf,
+    yt_web: tokio::sync::Mutex<Option<Web>>,
     account: RwLock<Option<Arc<Session>>>,
     /// See [`Api::epoch`].
     epoch: std::sync::atomic::AtomicU64,
@@ -78,9 +83,13 @@ impl Api {
     pub fn new(data_dir: &Path) -> Self {
         let file = data_dir.join("ytmapi.json");
         let web = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Web>(&b).ok());
+        let yt_file = data_dir.join("ytapi.json");
+        let yt_web = std::fs::read(&yt_file).ok().and_then(|b| serde_json::from_slice::<Web>(&b).ok());
         Self {
             file,
             web: tokio::sync::Mutex::new(web),
+            yt_file,
+            yt_web: tokio::sync::Mutex::new(yt_web),
             account: RwLock::new(Session::load(data_dir).map(Arc::new)),
             epoch: Default::default(),
             tz: local_tz(),
@@ -351,6 +360,125 @@ impl Api {
             Err(e) if account.is_some() && is_signed_in_retryable(&e) => self.retry_signed_in(endpoint, &body, account, e).await,
             r => r,
         }
+    }
+
+    /// POST `body` to `https://www.youtube.com/youtubei/v1/<endpoint>` as the desktop
+    /// `WEB` client (client name `1`), reusing the signed-in Google session & cookies.
+    #[allow(dead_code)]
+    pub async fn call_web(&self, endpoint: &str, body: Value, auth: bool) -> anyhow::Result<Value> {
+        let account = if auth { self.account() } else { None };
+        let mut web = self.yt_web_info(false).await;
+        if account.is_some() {
+            self.wait_if_paused().await;
+            self.take_in_replaced();
+        }
+        let account_ref = account.as_deref();
+        // Prefer the latest rotated YouTube visitorData so Home refreshes don't repeat.
+        if web.visitor_data.is_empty()
+            && let Some(v) = account_ref.and_then(|a| a.visitor_data.clone())
+        {
+            web.visitor_data = v;
+        }
+        let shared = self.locale();
+        let mut payload = body;
+        payload["context"] = json!({
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": web.version,
+                "platform": "DESKTOP",
+                "originalUrl": YT_ORIGIN,
+                "visitorData": web.visitor_data,
+                "hl": shared.hl,
+                "gl": shared.gl,
+                "timeZone": self.tz.0,
+                "utcOffsetMinutes": self.tz.1,
+            },
+            "request": {"useSsl": true},
+            "user": {"lockedSafetyMode": false},
+        });
+        if self.restricted.load(Relaxed) {
+            payload["context"]["user"]["enableSafetyMode"] = true.into();
+        }
+        let mut req = crate::proxy::http()
+            .post(format!("{YT_ORIGIN}/youtubei/v1/{endpoint}?prettyPrint=false"))
+            .header("User-Agent", webmusic::UA)
+            .header("Origin", YT_ORIGIN)
+            .header("X-Origin", YT_ORIGIN)
+            .header("Referer", YT_ORIGIN)
+            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Version", &web.version)
+            .timeout(Duration::from_secs(15));
+        if !web.visitor_data.is_empty() {
+            req = req.header("X-Goog-Visitor-Id", &web.visitor_data);
+        }
+        req = match account_ref {
+            Some(a) => a.sign(req, YT_ORIGIN)?,
+            None => req.header("Cookie", CONSENT),
+        };
+        let resp = req.json(&payload).send().await?;
+        if let Some(a) = account_ref {
+            self.keep(a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+        }
+        let status = resp.status();
+        let text = resp.text().await?;
+        if status.is_success() {
+            let val: Value = serde_json::from_str(&text)?;
+            // Rotate visitorData from YouTube's responseContext so Home recommendations
+            // advance across refreshes and launches instead of repeating the same batch.
+            if let Some(next_vd) = val["responseContext"]["visitorData"].as_str().filter(|s| !s.is_empty()) {
+                let mut slot = self.yt_web.lock().await;
+                let mut updated = slot.clone().unwrap_or_else(|| Web { version: YT_FALLBACK_VERSION.into(), ..Default::default() });
+                if updated.visitor_data != next_vd {
+                    updated.visitor_data = next_vd.to_owned();
+                    updated.at = crate::unix_secs();
+                    let _ = std::fs::write(&self.yt_file, serde_json::to_vec(&updated).unwrap_or_default());
+                    *slot = Some(updated);
+                }
+            }
+            return Ok(val);
+        }
+        anyhow::bail!("YouTube WEB API {endpoint} HTTP {status}: {}", text.chars().take(200).collect::<String>())
+    }
+
+    async fn yt_web_info(&self, fresh: bool) -> Web {
+        let mut slot = self.yt_web.lock().await;
+        let now = crate::unix_secs();
+        let stale = slot.as_ref().is_none_or(|w| fresh || now.saturating_sub(w.at) > REFRESH.as_secs() || w.visitor_data.is_empty());
+        if stale {
+            match self.read_yt_web().await {
+                Ok(w) => {
+                    let _ = std::fs::write(&self.yt_file, serde_json::to_vec(&w).unwrap_or_default());
+                    *slot = Some(w);
+                }
+                Err(e) => log::warn!("couldn't read www.youtube.com: {e:#}"),
+            }
+        }
+        slot.clone().unwrap_or_else(|| Web { version: YT_FALLBACK_VERSION.into(), ..Default::default() })
+    }
+
+    async fn read_yt_web(&self) -> anyhow::Result<Web> {
+        let resp = crate::proxy::http()
+            .get(YT_ORIGIN)
+            .header("User-Agent", webmusic::UA)
+            .header("Cookie", CONSENT)
+            .timeout(Duration::from_secs(20))
+            .send()
+            .await?
+            .error_for_status()?;
+        let cookie = resp.headers().get_all("set-cookie").iter().find_map(|c| {
+            let v = c.to_str().ok()?.strip_prefix("__Secure-YEC=")?.split(';').next()?;
+            (!v.is_empty()).then(|| v.to_owned())
+        });
+        let html = resp.text().await?;
+        let visitor_data = cookie
+            .or_else(|| between(&html, "\"VISITOR_DATA\":\"", "\"").map(str::to_owned))
+            .ok_or_else(|| anyhow::anyhow!("no visitor data on www.youtube.com"))?;
+        let version = between(&html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\"")
+            .or_else(|| between(&html, "\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"", "\""))
+            .unwrap_or(YT_FALLBACK_VERSION)
+            .to_owned();
+        log::info!("www.youtube.com WEB client {version}");
+        Ok(Web { version, visitor_data, at: crate::unix_secs() })
     }
 
     /// The signed-in account (`None`: signed out), only while requests still go as at

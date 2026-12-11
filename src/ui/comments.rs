@@ -346,6 +346,12 @@ enum Act {
 /// The panel: the count and Top / Newest, the comment box, then the comments.
 pub fn panel(app: &mut App, ui: &mut Ui) {
     let Some(video) = app.playing_id().map(str::to_owned) else { return };
+    panel_for(app, ui, &video);
+}
+
+/// Comments panel for an explicit YouTube `video_id` (used by the YouTube Watch page).
+pub fn panel_for(app: &mut App, ui: &mut Ui, video_id: &str) {
+    let video = video_id.to_owned();
     let mut guard = STATE.lock().unwrap();
     let st = &mut *guard;
     // Another song: its own comments, asked for only now that the panel shows.

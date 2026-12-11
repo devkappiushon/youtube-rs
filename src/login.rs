@@ -42,7 +42,7 @@ impl Site {
 
     fn start(self) -> &'static str {
         match self {
-            Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F",
+            Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2F",
             Site::Spotify => "https://accounts.spotify.com/en/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
         }
     }
@@ -50,7 +50,7 @@ impl Site {
     /// Where the flow lands once signed in.
     fn home(self) -> &'static str {
         match self {
-            Site::Google => "https://music.youtube.com/",
+            Site::Google => "https://www.youtube.com/",
             Site::Spotify => "https://open.spotify.com/",
         }
     }

@@ -225,6 +225,259 @@ pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
     pick_video(formats, max_height).ok_or_else(|| anyhow::anyhow!("no H.264 video in visionOS player response"))
 }
 
+// ---------------------------------------------------------------------------- Full YouTube PlaybackPlan (for libmpv)
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum VideoCodec {
+    Avc1,
+    Vp9,
+    Av01,
+}
+
+impl VideoCodec {
+    fn from_mime(mime: &str) -> Option<Self> {
+        if mime.contains("av01") {
+            Some(Self::Av01)
+        } else if mime.contains("vp9") || mime.contains("vp09") {
+            Some(Self::Vp9)
+        } else if mime.contains("avc1") {
+            Some(Self::Avc1)
+        } else {
+            None
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Av01 => "AV1",
+            Self::Vp9 => "VP9",
+            Self::Avc1 => "H.264",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct VideoFormat {
+    pub itag: u64,
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate: u64,
+    pub codec: VideoCodec,
+    pub label: String,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct AudioFormat {
+    pub itag: u64,
+    pub url: String,
+    pub bitrate: u64,
+    pub opus: bool,
+    pub lang: Option<String>,
+    pub is_original: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CaptionTrack {
+    pub lang_code: String,
+    pub name: String,
+    pub url: String,
+    pub is_auto: bool,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct PlaybackPlan {
+    pub video_id: String,
+    pub title: String,
+    pub author: String,
+    pub channel_id: String,
+    pub duration_secs: u64,
+    pub is_live: bool,
+    pub hls_manifest_url: Option<String>,
+    /// Deduplicated best format per `(height, fps)` sorted highest quality first.
+    pub videos: Vec<VideoFormat>,
+    pub best_audio: Option<AudioFormat>,
+    /// Distinct audio language tracks (Original first, then dubs) for the audio track switcher.
+    pub audios: Vec<AudioFormat>,
+    pub captions: Vec<CaptionTrack>,
+    pub loudness_db: Option<f32>,
+    /// Playback tracking URL (`playbackTracking.videostatsPlaybackUrl.baseUrl`) for YouTube Watch History sync.
+    pub playback_url: Option<String>,
+    /// Storyboard spec (`storyboards.playerStoryboardSpecRenderer.spec`) for seek-bar frame previews.
+    pub storyboard_spec: Option<String>,
+}
+
+impl PlaybackPlan {
+    /// Index of the best video format at or below `preferred_height` (falling back to the lowest available).
+    pub fn pick_quality_index(&self, preferred_height: u32) -> usize {
+        self.videos
+            .iter()
+            .position(|v| v.height <= preferred_height)
+            .unwrap_or_else(|| self.videos.len().saturating_sub(1))
+    }
+
+    /// Pick the best video format at or below `preferred_height` (falling back to the lowest available).
+    #[cfg(test)]
+    pub fn pick_quality(&self, preferred_height: u32) -> Option<&VideoFormat> {
+        self.videos.get(self.pick_quality_index(preferred_height))
+    }
+}
+
+/// Resolve all playable video qualities (AV1/VP9/H.264 up to 4K60), best audio track,
+/// captions, and live HLS manifest for any YouTube video ID. Falls back to iOS Producer
+/// if visionOS refuses the video (e.g. Made for Kids).
+pub async fn playback_plan(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<PlaybackPlan> {
+    match player(http, video_id, visitor_data).await.and_then(|resp| extract_playback_plan(&resp, video_id)) {
+        Ok(plan) => Ok(plan),
+        Err(first_err) => {
+            log::warn!("visionOS playback_plan failed for {video_id} ({first_err:#}); trying iOS Producer fallback");
+            let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await.map_err(|_| first_err)?;
+            extract_playback_plan(&resp, video_id)
+        }
+    }
+}
+
+pub fn extract_playback_plan(resp: &Value, video_id: &str) -> anyhow::Result<PlaybackPlan> {
+    let details = &resp["videoDetails"];
+    let title = details["title"].as_str().unwrap_or_default().to_owned();
+    let author = details["author"].as_str().unwrap_or_default().to_owned();
+    let channel_id = details["channelId"].as_str().unwrap_or_default().to_owned();
+    let duration_secs = details["lengthSeconds"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
+    let is_live = details["isLiveContent"].as_bool().unwrap_or(false) && duration_secs == 0;
+
+    let streaming = &resp["streamingData"];
+    let hls_manifest_url = streaming["hlsManifestUrl"].as_str().map(str::to_owned);
+    let adaptive = streaming["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let progressive = streaming["formats"].as_array().map(Vec::as_slice).unwrap_or_default();
+
+    // Collect video formats across AV1, VP9, and H.264 (adaptive + progressive fallback).
+    let mut raw_videos: Vec<VideoFormat> = adaptive
+        .iter()
+        .chain(progressive.iter())
+        .filter_map(|f| {
+            let mime = f["mimeType"].as_str()?;
+            if !mime.starts_with("video/") {
+                return None;
+            }
+            let codec = VideoCodec::from_mime(mime)?;
+            let url = f["url"].as_str()?.to_owned();
+            let width = f["width"].as_u64()? as u32;
+            let height = f["height"].as_u64()? as u32;
+            let fps = f["fps"].as_u64().unwrap_or(30) as u32;
+            let bitrate = f["averageBitrate"].as_u64().or_else(|| f["bitrate"].as_u64()).unwrap_or(0);
+            let itag = f["itag"].as_u64().unwrap_or(0);
+            let label = f["qualityLabel"]
+                .as_str()
+                .map(str::to_owned)
+                .unwrap_or_else(|| if fps > 30 { format!("{height}p{fps}") } else { format!("{height}p") });
+            Some(VideoFormat { itag, url, width, height, fps, bitrate, codec, label })
+        })
+        .collect();
+
+    // Sort highest height -> highest fps -> preferred codec (AV1 > VP9 > H.264) -> highest bitrate.
+    raw_videos.sort_by(|a, b| {
+        b.height
+            .cmp(&a.height)
+            .then_with(|| b.fps.cmp(&a.fps))
+            .then_with(|| b.codec.cmp(&a.codec))
+            .then_with(|| b.bitrate.cmp(&a.bitrate))
+    });
+
+    // Keep one best codec per (height, fps) tier for a clean quality selector.
+    let mut videos: Vec<VideoFormat> = Vec::new();
+    for v in raw_videos {
+        if !videos.iter().any(|existing| existing.height == v.height && existing.fps == v.fps) {
+            videos.push(v);
+        }
+    }
+
+    // Best audio track: Opus 251 -> AAC 140 -> HE-AAC 139, preferring original language.
+    let best_audio = [251u64, 140, 139].iter().find_map(|&itag| {
+        let f = audio_format(adaptive, itag)?;
+        let url = f["url"].as_str()?.to_owned();
+        let bitrate = f["averageBitrate"].as_u64().or_else(|| f["bitrate"].as_u64()).unwrap_or(0);
+        let lang = f["audioTrack"]["displayName"].as_str().map(str::to_owned);
+        let is_original = f["xtags"].as_str().is_some_and(is_original) || f["audioTrack"]["audioIsDefault"] == true;
+        Some(AudioFormat { itag, url, bitrate, opus: itag == 251, lang, is_original })
+    });
+
+    // Collect distinct audio language tracks (preferring Opus 251 then AAC 140 per language).
+    let mut audios: Vec<AudioFormat> = Vec::new();
+    for f in adaptive.iter().filter(|f| matches!(f["itag"].as_u64(), Some(251 | 140))) {
+        let Some(url) = f["url"].as_str() else { continue };
+        let itag = f["itag"].as_u64().unwrap_or(140);
+        let lang_name = f["audioTrack"]["displayName"].as_str().map(str::to_owned);
+        let key = lang_name.clone().unwrap_or_else(|| "Original".into());
+        let is_orig = f["xtags"].as_str().is_some_and(is_original) || f["audioTrack"]["audioIsDefault"] == true;
+        let bitrate = f["averageBitrate"].as_u64().or_else(|| f["bitrate"].as_u64()).unwrap_or(0);
+        let candidate = AudioFormat { itag, url: url.to_owned(), bitrate, opus: itag == 251, lang: Some(key.clone()), is_original: is_orig };
+        if let Some(pos) = audios.iter().position(|a| a.lang.as_deref() == Some(key.as_str())) {
+            if candidate.opus && !audios[pos].opus {
+                audios[pos] = candidate;
+            }
+        } else {
+            audios.push(candidate);
+        }
+    }
+    audios.sort_by_key(|a| std::cmp::Reverse(a.is_original));
+    if audios.is_empty()
+        && let Some(a) = &best_audio
+    {
+        audios.push(a.clone());
+    }
+
+    let loudness_db = best_audio
+        .as_ref()
+        .and_then(|a| audio_format(adaptive, a.itag))
+        .and_then(|f| loudness(resp, f))
+        .or_else(|| loudness(resp, &Value::Null));
+
+    // Extract caption tracks (request WebVTT format via &fmt=vtt for libmpv).
+    let captions: Vec<CaptionTrack> = resp["captions"]["playerCaptionsTracklistRenderer"]["captionTracks"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|c| {
+            let base = c["baseUrl"].as_str()?;
+            let url = if base.contains("fmt=") { base.to_owned() } else { format!("{base}&fmt=vtt") };
+            let lang_code = c["languageCode"].as_str().unwrap_or("und").to_owned();
+            let name = c["name"]["simpleText"]
+                .as_str()
+                .or_else(|| c["name"]["runs"][0]["text"].as_str())
+                .unwrap_or(&lang_code)
+                .to_owned();
+            let is_auto = c["kind"].as_str() == Some("asr");
+            Some(CaptionTrack { lang_code, name, url, is_auto })
+        })
+        .collect();
+
+    if videos.is_empty() && hls_manifest_url.is_none() {
+        anyhow::bail!("no playable video stream in InnerTube response for {video_id}");
+    }
+
+    let playback_url = resp["playbackTracking"]["videostatsPlaybackUrl"]["baseUrl"].as_str().map(str::to_owned);
+    let storyboard_spec = resp["storyboards"]["playerStoryboardSpecRenderer"]["spec"].as_str().map(str::to_owned);
+
+    Ok(PlaybackPlan {
+        video_id: video_id.to_owned(),
+        title,
+        author,
+        channel_id,
+        duration_secs,
+        is_live,
+        hls_manifest_url,
+        videos,
+        best_audio,
+        audios,
+        captions,
+        loudness_db,
+        playback_url,
+        storyboard_spec,
+    })
+}
+
 /// A client the player is asked as, with the profile yt-dlp uses for it
 /// (`yt_dlp/extractor/youtube/_base.py`).
 struct Client {
@@ -274,7 +527,7 @@ async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str,
         .header("X-YouTube-Client-Version", client.version)
         .header("X-Goog-Visitor-Id", visitor_data)
         .header("Origin", "https://www.youtube.com")
-        .timeout(std::time::Duration::from_secs(8))
+        .timeout(std::time::Duration::from_secs(15))
         .json(&body)
         .send()
         .await?
@@ -402,5 +655,48 @@ mod tests {
         assert_eq!((opus.url.as_str(), opus.size, opus.opus), ("https://a/251", 2_200_000, true));
         let aac = pick_audio(&resp, "seTbuUPzwFw", Want::Aac, "iOS Producer").unwrap();
         assert_eq!((aac.url.as_str(), aac.size, aac.opus), ("https://a/139", 1_126_625, false));
+    }
+
+    #[test]
+    fn playback_plan_extracts_4k60_codecs_audio_and_captions() {
+        let resp = json!({
+            "videoDetails": {
+                "title": "Test 4K Video",
+                "author": "Test Channel",
+                "channelId": "UC123",
+                "lengthSeconds": "612",
+                "isLiveContent": false
+            },
+            "streamingData": {
+                "adaptiveFormats": [
+                    {"itag": 137, "mimeType": "video/mp4; codecs=\"avc1.640028\"", "width": 1920, "height": 1080, "fps": 30, "bitrate": 4000000, "url": "https://v/1080-h264"},
+                    {"itag": 248, "mimeType": "video/webm; codecs=\"vp9\"", "width": 1920, "height": 1080, "fps": 30, "bitrate": 3500000, "url": "https://v/1080-vp9"},
+                    {"itag": 315, "mimeType": "video/webm; codecs=\"vp9\"", "width": 3840, "height": 2160, "fps": 60, "bitrate": 18000000, "url": "https://v/4k60-vp9", "qualityLabel": "2160p60"},
+                    {"itag": 401, "mimeType": "video/mp4; codecs=\"av01.0.12M.08\"", "width": 3840, "height": 2160, "fps": 60, "bitrate": 14000000, "url": "https://v/4k60-av1", "qualityLabel": "2160p60"},
+                    {"itag": 251, "mimeType": "audio/webm; codecs=\"opus\"", "bitrate": 140000, "url": "https://a/251"}
+                ]
+            },
+            "captions": {
+                "playerCaptionsTracklistRenderer": {
+                    "captionTracks": [
+                        {"baseUrl": "https://yt/cap?lang=en", "languageCode": "en", "name": {"simpleText": "English"}},
+                        {"baseUrl": "https://yt/cap?lang=es&fmt=vtt", "languageCode": "es", "name": {"runs": [{"text": "Spanish (auto)"}]}, "kind": "asr"}
+                    ]
+                }
+            }
+        });
+        let plan = extract_playback_plan(&resp, "dQw4w9WgXcQ").unwrap();
+        assert_eq!(plan.title, "Test 4K Video");
+        assert_eq!(plan.duration_secs, 612);
+        assert!(!plan.is_live);
+        // Deduplicated by (height, fps), preferring AV1 over VP9 over H.264.
+        assert_eq!(plan.videos.len(), 2);
+        assert_eq!((plan.videos[0].height, plan.videos[0].fps, plan.videos[0].codec), (2160, 60, VideoCodec::Av01));
+        assert_eq!((plan.videos[1].height, plan.videos[1].fps, plan.videos[1].codec), (1080, 30, VideoCodec::Vp9));
+        assert_eq!(plan.pick_quality(1080).unwrap().url, "https://v/1080-vp9");
+        assert_eq!(plan.best_audio.as_ref().unwrap().url, "https://a/251");
+        assert_eq!(plan.captions.len(), 2);
+        assert_eq!(plan.captions[0].url, "https://yt/cap?lang=en&fmt=vtt");
+        assert!(plan.captions[1].is_auto);
     }
 }
