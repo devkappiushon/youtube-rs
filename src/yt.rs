@@ -108,6 +108,23 @@ pub struct LiveChatPage {
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
+pub struct YtComment {
+    pub author: String,
+    pub avatar: Option<String>,
+    pub published: String,
+    pub text: String,
+    pub likes: String,
+    pub replies: String,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct YtCommentsPage {
+    pub total_text: String,
+    pub comments: Vec<YtComment>,
+    pub continuation: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct WatchData {
     pub video_id: String,
     pub title: String,
@@ -288,6 +305,11 @@ pub async fn live_chat(api: &Api, continuation: &str, auth: bool) -> anyhow::Res
 pub async fn watch(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<WatchData> {
     let resp = api.call_web("next", json!({ "videoId": video_id }), auth).await?;
     Ok(parse_watch(&resp, video_id))
+}
+
+pub async fn comments(api: &Api, continuation: &str, auth: bool) -> anyhow::Result<YtCommentsPage> {
+    let resp = api.call_web("next", json!({ "continuation": continuation }), auth).await?;
+    Ok(parse_comments(&resp))
 }
 
 pub async fn channel(api: &Api, channel_id: &str, params: Option<&str>, continuation: Option<&str>, auth: bool) -> anyhow::Result<ChannelData> {
@@ -1072,6 +1094,87 @@ pub fn parse_live_chat(root: &Value) -> LiveChatPage {
         }
     }
     out
+}
+
+/// Parse YouTube `www.youtube.com/youtubei/v1/next` comments response (supports both
+/// modern `commentEntityPayload` in `frameworkUpdates` and classic `commentRenderer`).
+pub fn parse_comments(root: &Value) -> YtCommentsPage {
+    let mut out = YtCommentsPage::default();
+
+    // 1. Modern entity-based comments (`frameworkUpdates.entityBatchUpdate.mutations`)
+    if let Some(mutations) = root["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array() {
+        for m in mutations {
+            if let Some(p) = m["payload"].get("commentEntityPayload") {
+                let props = &p["properties"];
+                let author_obj = &p["author"];
+                let toolbar = &p["toolbar"];
+                let body = props["content"]["content"].as_str().unwrap_or_default().to_owned();
+                if body.is_empty() {
+                    continue;
+                }
+                let author = author_obj["displayName"].as_str().unwrap_or("User").to_owned();
+                let avatar = author_obj["avatarThumbnailUrl"].as_str().map(str::to_owned);
+                let published = props["publishedTime"].as_str().unwrap_or_default().to_owned();
+                let likes = toolbar["likeCountNotliked"]
+                    .as_str()
+                    .or_else(|| toolbar["likeCountA11y"].as_str())
+                    .unwrap_or_default()
+                    .to_owned();
+                let replies = toolbar["replyCount"].as_str().unwrap_or_default().to_owned();
+                out.comments.push(YtComment { author, avatar, published, text: body, likes, replies });
+            }
+        }
+    }
+
+    // 2. Classic `commentRenderer` fallback + total count header + next continuation token
+    walk_comments_meta(root, &mut out);
+    out
+}
+
+fn walk_comments_meta(v: &Value, out: &mut YtCommentsPage) {
+    match v {
+        Value::Array(arr) => {
+            for x in arr {
+                walk_comments_meta(x, out);
+            }
+        }
+        Value::Object(map) => {
+            if out.total_text.is_empty()
+                && let Some(hdr) = map.get("commentsHeaderRenderer")
+            {
+                let t = text(&hdr["countText"]);
+                if !t.is_empty() {
+                    out.total_text = t;
+                }
+            }
+            if out.comments.is_empty()
+                && let Some(cr) = map.get("commentRenderer")
+            {
+                let body = text(&cr["contentText"]);
+                if !body.is_empty() {
+                    out.comments.push(YtComment {
+                        author: text(&cr["authorText"]),
+                        avatar: best_thumb(&cr["authorThumbnail"]),
+                        published: text(&cr["publishedTimeText"]),
+                        text: body,
+                        likes: text(&cr["voteCount"]),
+                        replies: String::new(),
+                    });
+                }
+                return;
+            }
+            if out.continuation.is_none()
+                && let Some(ci) = map.get("continuationItemRenderer")
+                && let Some(tok) = ci["continuationEndpoint"]["continuationCommand"]["token"].as_str()
+            {
+                out.continuation = Some(tok.to_owned());
+            }
+            for child in map.values() {
+                walk_comments_meta(child, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 fn walk_chapters(v: &Value, out: &mut Vec<Chapter>) {

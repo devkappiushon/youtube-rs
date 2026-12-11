@@ -912,6 +912,7 @@ impl App {
             | Resp::YtPlaylist { .. }
             | Resp::YtSearch { .. }
             | Resp::YtWatch(_)
+            | Resp::YtComments { .. }
             | Resp::YtPlaybackPlan(_)
             | Resp::YtHoverPlan { .. }
             | Resp::YtChannel { .. }

@@ -2539,7 +2539,8 @@ impl eframe::App for App {
         if self.fullscreen && !(self.np_open && self.current().is_some()) && !watching_yt && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
             self.set_fullscreen(&ctx, false);
         }
-        if !watching_yt {
+        let show_corner_mini = !watching_yt || (matches!(self.page, Page::YouTube(YtPage::Watch(_))) && self.yt.watch_scrolled_past);
+        if show_corner_mini {
             let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
             if let youtube::YtNav::Watch(id) = youtube::show_mini_player(&ctx, &mut self.yt, use_gl) {
                 self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(id))));

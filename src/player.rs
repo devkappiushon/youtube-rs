@@ -315,7 +315,11 @@ impl VideoPlayer {
 
         let init = (|| -> anyhow::Result<()> {
             set_opt("vo", "libmpv")?;
-            set_opt("hwdec", "auto-safe")?;
+            // Use `auto-copy` instead of zero-copy VA-API to avoid Intel Iris Xe / Mesa FBO
+            // horizontal-line corruption on AV1/VP9 hardware decode while keeping fast GPU decode.
+            set_opt("hwdec", "auto-copy")?;
+            set_opt("vd-lavc-threads", "0")?;
+            set_opt("opengl-pbo", "no")?;
             set_opt("keep-open", "yes")?;
             set_opt("ytdl", "no")?;
             set_opt("idle", "yes")?;
@@ -568,8 +572,11 @@ impl VideoPlayer {
                 MpvRenderParam { param_type: MPV_RENDER_PARAM_INVALID, data: ptr::null_mut() },
             ];
             unsafe {
+                // Ensure egui's scissor state does not clip mpv's offscreen FBO render pass.
+                gl.disable(glow::SCISSOR_TEST);
                 let _ = mpv_render_context_render(*ctx, params.as_mut_ptr());
                 mpv_render_context_report_swap(*ctx);
+                gl.enable(glow::SCISSOR_TEST);
             }
         }
 

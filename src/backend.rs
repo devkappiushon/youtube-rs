@@ -186,6 +186,7 @@ pub enum Req {
     YtNotifications,
     YtLiveChat(String),
     YtWatch(String),
+    YtComments { video_id: String, continuation: String, append: bool },
     YtPlaybackPlan(String),
     YtHoverPlan(String),
     YtChannel { id: String, params: Option<String>, continuation: Option<String> },
@@ -269,7 +270,7 @@ impl Req {
             Req::YtSearch { .. } => "YouTube Search",
             Req::YtNotifications => "Notifications",
             Req::YtLiveChat(_) => "Live chat",
-            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) => "Watch",
+            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) | Req::YtComments { .. } => "Watch",
             Req::YtChannel { .. } => "Channel",
             Req::YtSubscribe { .. } => "Subscribe",
             Req::YtRate { .. } => "Rate video",
@@ -282,7 +283,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtDislikes(_) | Req::YtReportWatch(_) | Req::YtGuide | Req::YtHoverPlan(_))
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtDislikes(_) | Req::YtReportWatch(_) | Req::YtGuide | Req::YtHoverPlan(_) | Req::YtComments { .. })
     }
 }
 
@@ -704,6 +705,7 @@ pub enum Resp {
     YtPlaylist { page: yt::PlaylistDetail, append: bool },
     YtSearch { query: String, page: yt::FeedPage, append: bool },
     YtWatch(Box<yt::WatchData>),
+    YtComments { video_id: String, page: yt::YtCommentsPage, append: bool },
     YtPlaybackPlan(Box<innertube::PlaybackPlan>),
     YtHoverPlan { video_id: String, plan: Box<innertube::PlaybackPlan> },
     YtChannel { data: Box<yt::ChannelData>, append: bool },
@@ -2264,6 +2266,10 @@ impl Backend {
                     Resp::YtDownloaded { path: out_path.display().to_string() }
                 }
                 Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, me).await?)),
+                Req::YtComments { video_id, continuation, append } => {
+                    let page = yt::comments(api, &continuation, me).await?;
+                    Resp::YtComments { video_id, page, append }
+                }
                 Req::YtPlaybackPlan(video_id) => {
                     let visitor = api.visitor_data(false).await.unwrap_or_default();
                     let plan = innertube::playback_plan(&self.http(), &video_id, &visitor).await?;

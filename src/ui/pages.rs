@@ -246,15 +246,9 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                         let feed = app.yt.search.clone();
                         super::youtube::show_feed(ui, &format!("Search: {q}"), &feed, &mut app.yt, &app.backend)
                     }
-                    super::YtPage::Watch(id) => {
+                    super::YtPage::Watch(_) => {
                         let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
-                        let nav = super::youtube::show_watch(ui, &mut app.yt, &app.backend, use_gl);
-                        ui.add_space(12.0);
-                        ui.separator();
-                        ui.strong("Comments");
-                        ui.add_space(6.0);
-                        super::comments::panel_for(app, ui, id);
-                        nav
+                        super::youtube::show_watch(ui, &mut app.yt, &app.backend, use_gl)
                     }
                     super::YtPage::Channel(_) => super::youtube::show_channel(ui, &mut app.yt, &app.backend),
                 };
