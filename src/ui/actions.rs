@@ -757,6 +757,10 @@ impl App {
                 self.yt.shortcuts_open = false;
                 return;
             }
+            if esc && self.fullscreen {
+                self.set_fullscreen(ctx, false);
+                return;
+            }
             if back {
                 self.nav_back(ctx);
             } else if fwd {

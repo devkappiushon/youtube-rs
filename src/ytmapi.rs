@@ -440,6 +440,44 @@ impl Api {
         anyhow::bail!("YouTube WEB API {endpoint} HTTP {status}: {}", text.chars().take(200).collect::<String>())
     }
 
+    /// Fetch `GET https://www.youtube.com/` (the exact request a browser makes on open/F5)
+    /// and extract `ytInitialData`, updating cookies and `visitorData` along the way so
+    /// Home recommendations refresh on every app launch and reload.
+    pub async fn fetch_web_home(&self, auth: bool) -> anyhow::Result<Value> {
+        let account = if auth { self.account() } else { None };
+        let mut req = crate::proxy::http()
+            .get(YT_ORIGIN)
+            .header("User-Agent", webmusic::UA)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", format!("{},en;q=0.8", self.locale().hl))
+            .timeout(Duration::from_secs(20));
+        req = match account.as_deref() {
+            Some(a) => a.sign(req, YT_ORIGIN)?,
+            None => req.header("Cookie", CONSENT),
+        };
+        let resp = req.send().await?.error_for_status()?;
+        if let Some(a) = account.as_deref() {
+            self.keep(a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+        }
+        let html = resp.text().await?;
+        if let Some(vd) = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|s| !s.is_empty()) {
+            let version = between(&html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\"")
+                .or_else(|| between(&html, "\"INNERTUBE_CONTEXT_CLIENT_VERSION\":\"", "\""))
+                .unwrap_or(YT_FALLBACK_VERSION)
+                .to_owned();
+            let w = Web { version, visitor_data: vd.to_owned(), at: crate::unix_secs() };
+            let _ = std::fs::write(&self.yt_file, serde_json::to_vec(&w).unwrap_or_default());
+            *self.yt_web.lock().await = Some(w);
+        }
+        extract_yt_initial_data(&html).ok_or_else(|| anyhow::anyhow!("no ytInitialData in www.youtube.com"))
+    }
+
+    /// Fetch a fresh `visitorData` from `www.youtube.com` so Home feed recommendations
+    /// start a fresh recommendation session instead of repeating the same cached batch.
+    pub async fn refresh_web_visitor(&self) {
+        let _ = self.yt_web_info(true).await;
+    }
+
     async fn yt_web_info(&self, fresh: bool) -> Web {
         let mut slot = self.yt_web.lock().await;
         let now = crate::unix_secs();
@@ -845,6 +883,19 @@ pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
     let i = s.find(start)? + start.len();
     let j = s[i..].find(end)?;
     Some(&s[i..i + j])
+}
+
+/// Extract the `ytInitialData` JSON object embedded in a `www.youtube.com` HTML page.
+fn extract_yt_initial_data(html: &str) -> Option<Value> {
+    for marker in ["var ytInitialData = ", "window[\"ytInitialData\"] = ", "ytInitialData = "] {
+        if let Some(pos) = html.find(marker) {
+            let rest = &html[pos + marker.len()..];
+            if let Some(Ok(val)) = serde_json::Deserializer::from_str(rest).into_iter::<Value>().next() {
+                return Some(val);
+            }
+        }
+    }
+    None
 }
 
 /// The system's IANA time zone and current UTC offset, sent with every request the

@@ -75,6 +75,7 @@ pub struct HistoryPage {
 pub struct FeedPage {
     pub chips: Vec<FeedChip>,
     pub videos: Vec<VideoCard>,
+    pub shorts: Vec<VideoCard>,
     pub continuation: Option<String>,
 }
 
@@ -109,12 +110,21 @@ pub struct LiveChatPage {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct YtComment {
+    pub id: String,
     pub author: String,
     pub avatar: Option<String>,
     pub published: String,
     pub text: String,
     pub likes: String,
+    pub likes_liked: String,
     pub replies: String,
+    pub liked: bool,
+    pub disliked: bool,
+    pub like_action: Option<String>,
+    pub unlike_action: Option<String>,
+    pub dislike_action: Option<String>,
+    pub undislike_action: Option<String>,
+    pub replies_token: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -138,6 +148,7 @@ pub struct WatchData {
     pub subscribed: bool,
     pub like_count: String,
     pub liked: bool,
+    pub disliked: bool,
     pub chapters: Vec<Chapter>,
     pub up_next: Vec<VideoCard>,
     pub comments_token: Option<String>,
@@ -176,13 +187,118 @@ pub struct ChannelData {
 
 // ---------------------------------------------------------------------------- API Calls
 
+fn seen_home_path() -> std::path::PathBuf {
+    crate::data_dir().join("yt-seen-home.json")
+}
+
+fn load_seen_home() -> Vec<String> {
+    std::fs::read(seen_home_path())
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Vec<String>>(&b).ok())
+        .unwrap_or_default()
+}
+
+fn save_seen_home(ids: &[String]) {
+    let p = seen_home_path();
+    if let Some(dir) = p.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Ok(bytes) = serde_json::to_vec(ids) {
+        let _ = std::fs::write(p, bytes);
+    }
+}
+
 pub async fn home(api: &Api, continuation: Option<&str>, auth: bool) -> anyhow::Result<FeedPage> {
-    let body = match continuation {
-        Some(token) => json!({ "continuation": token }),
-        None => json!({ "browseId": "FEwhat_to_watch" }),
+    if let Some(token) = continuation {
+        let resp = api.call_web("browse", json!({ "continuation": token }), auth).await?;
+        return Ok(parse_feed(&resp));
+    }
+
+    // Fetch fresh `GET https://www.youtube.com/` `ytInitialData` (just like opening YouTube
+    // in a browser) so YouTube's server generates a brand-new Home recommendation batch;
+    // fall back to `youtubei/v1/browse` if HTML parsing ever fails.
+    let resp = match api.fetch_web_home(auth).await {
+        Ok(v) => v,
+        Err(e) => {
+            log::debug!("fetch_web_home fallback to browse: {e:#}");
+            api.refresh_web_visitor().await;
+            api.call_web("browse", json!({ "browseId": "FEwhat_to_watch" }), auth).await?
+        }
     };
-    let resp = api.call_web("browse", body, auth).await?;
-    Ok(parse_feed(&resp))
+    let mut page = parse_feed(&resp);
+
+    // Promote unseen recommendations above previously-shown Home videos (matching
+    // real YouTube's impression-based refresh across app launches and reloads).
+    let mut seen = load_seen_home();
+    let seen_set: std::collections::HashSet<String> = seen.iter().cloned().collect();
+
+    // If most of page 1 was already shown in a previous open, pull up to 3 continuation
+    // pages automatically so the user immediately gets a fresh top feed.
+    for _ in 0..3 {
+        let unseen_count = page.videos.iter().filter(|v| !seen_set.contains(&v.video_id)).count();
+        if unseen_count >= 18 {
+            break;
+        }
+        let Some(tok) = page.continuation.clone() else { break };
+        let Ok(next_resp) = api.call_web("browse", json!({ "continuation": tok }), auth).await else { break };
+        let next_page = parse_feed(&next_resp);
+        for v in next_page.videos {
+            if !page.videos.iter().any(|e| e.video_id == v.video_id) {
+                page.videos.push(v);
+            }
+        }
+        for s in next_page.shorts {
+            if !page.shorts.iter().any(|e| e.video_id == s.video_id) {
+                page.shorts.push(s);
+            }
+        }
+        page.continuation = next_page.continuation;
+    }
+
+    let (mut fresh_v, mut old_v): (Vec<_>, Vec<_>) = page.videos.into_iter().partition(|v| !seen_set.contains(&v.video_id));
+    let (mut fresh_s, mut old_s): (Vec<_>, Vec<_>) = page.shorts.into_iter().partition(|s| !seen_set.contains(&s.video_id));
+
+    // Rotate any fallback previously-seen items by current time so the top row never repeats identically.
+    let seed = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() as usize)
+        .unwrap_or(1);
+    if !old_v.is_empty() {
+        let r = seed % old_v.len();
+        old_v.rotate_left(r);
+    }
+    if !old_s.is_empty() {
+        let r = seed % old_s.len();
+        old_s.rotate_left(r);
+    }
+
+    fresh_v.extend(old_v);
+    fresh_s.extend(old_s);
+    page.videos = fresh_v;
+    page.shorts = fresh_s;
+
+    // Record the top displayed videos & shorts so the next open advances to a fresh batch.
+    let displayed: Vec<String> = page
+        .videos
+        .iter()
+        .take(24)
+        .map(|v| v.video_id.clone())
+        .chain(page.shorts.iter().take(6).map(|s| s.video_id.clone()))
+        .collect();
+    if !displayed.is_empty() {
+        for id in displayed {
+            if !seen.contains(&id) {
+                seen.push(id);
+            }
+        }
+        if seen.len() > 180 {
+            let drain = seen.len() - 180;
+            seen.drain(..drain);
+        }
+        save_seen_home(&seen);
+    }
+
+    Ok(page)
 }
 
 pub async fn subscriptions(api: &Api, continuation: Option<&str>) -> anyhow::Result<FeedPage> {
@@ -215,7 +331,13 @@ pub async fn shorts(api: &Api, continuation: Option<&str>, auth: bool) -> anyhow
         None => json!({ "query": "#shorts", "params": "EgIQAQ%3D%3D" }),
     };
     let resp = api.call_web("search", body, auth).await?;
-    Ok(parse_feed(&resp))
+    let mut page = parse_feed(&resp);
+    if !page.shorts.is_empty() {
+        let mut combined = std::mem::take(&mut page.shorts);
+        combined.extend(page.videos);
+        page.videos = combined;
+    }
+    Ok(page)
 }
 
 pub async fn browse_feed(api: &Api, browse_id: &str, continuation: Option<&str>, auth: bool) -> anyhow::Result<FeedPage> {
@@ -302,6 +424,20 @@ pub async fn live_chat(api: &Api, continuation: &str, auth: bool) -> anyhow::Res
     Ok(parse_live_chat(&resp))
 }
 
+pub async fn live_chat_replay(api: &Api, continuation: &str, offset_ms: u64, auth: bool) -> anyhow::Result<LiveChatPage> {
+    let resp = api
+        .call_web(
+            "live_chat/get_live_chat_replay",
+            json!({
+                "continuation": continuation,
+                "currentPlayerState": { "playerOffsetMs": offset_ms.to_string() }
+            }),
+            auth,
+        )
+        .await?;
+    Ok(parse_live_chat(&resp))
+}
+
 pub async fn watch(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<WatchData> {
     let resp = api.call_web("next", json!({ "videoId": video_id }), auth).await?;
     Ok(parse_watch(&resp, video_id))
@@ -310,6 +446,11 @@ pub async fn watch(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Watc
 pub async fn comments(api: &Api, continuation: &str, auth: bool) -> anyhow::Result<YtCommentsPage> {
     let resp = api.call_web("next", json!({ "continuation": continuation }), auth).await?;
     Ok(parse_comments(&resp))
+}
+
+pub async fn comment_action(api: &Api, action: &str) -> anyhow::Result<()> {
+    api.call_web("comment/perform_comment_action", json!({ "actions": [action] }), true).await?;
+    Ok(())
 }
 
 pub async fn channel(api: &Api, channel_id: &str, params: Option<&str>, continuation: Option<&str>, auth: bool) -> anyhow::Result<ChannelData> {
@@ -375,21 +516,40 @@ pub async fn create_playlist(api: &Api, title: &str, video_id: &str) -> anyhow::
     Ok(v["playlistId"].as_str().unwrap_or_default().to_owned())
 }
 
-/// Ping YouTube's `videostatsPlaybackUrl` as the signed-in account so watched videos
-/// sync into YouTube's cross-device Watch History.
-pub async fn report_watch_history(api: &Api, playback_url: &str) -> anyhow::Result<()> {
+/// Report watch playback & watchtime to YouTube as the signed-in Google account so every video
+/// watched in `youtube-rs` (with its resume timestamp) syncs directly into real YouTube Watch History.
+pub async fn report_watch_history(api: &Api, video_id: &str, position_secs: f64) -> anyhow::Result<()> {
     let Some(account) = api.account() else { return Ok(()) };
-    let sep = if playback_url.contains('?') { '&' } else { '?' };
-    let cpn = uuid::Uuid::new_v4().simple().to_string();
-    let url = format!("{playback_url}{sep}cpn={}&ver=2&c=WEB&el=detailpage", &cpn[..16]);
-    let req = crate::proxy::http()
-        .get(&url)
-        .header("User-Agent", crate::webmusic::UA)
-        .header("Origin", "https://www.youtube.com")
-        .header("Referer", "https://www.youtube.com/")
-        .timeout(std::time::Duration::from_secs(8));
-    let req = account.sign(req, "https://www.youtube.com")?;
-    let _ = req.send().await?;
+    let player_resp = api.call_web("player", json!({ "videoId": video_id }), true).await?;
+    let tracking = &player_resp["playbackTracking"];
+    let cpn_raw = uuid::Uuid::new_v4().simple().to_string();
+    let cpn = &cpn_raw[..16];
+
+    let ping = |base_url: &str, extra: &str| {
+        let sep = if base_url.contains('?') { '&' } else { '?' };
+        let url = format!("{base_url}{sep}cpn={cpn}&ver=2&c=WEB&el=detailpage&ns=yt{extra}");
+        let req = crate::proxy::http()
+            .get(&url)
+            .header("User-Agent", crate::webmusic::UA)
+            .header("Origin", "https://www.youtube.com")
+            .header("Referer", "https://www.youtube.com/")
+            .timeout(std::time::Duration::from_secs(8));
+        account.sign(req, "https://www.youtube.com")
+    };
+
+    if let Some(pb) = tracking["videostatsPlaybackUrl"]["baseUrl"].as_str()
+        && let Ok(req) = ping(pb, "")
+    {
+        let _ = req.send().await;
+    }
+    if let Some(wt) = tracking["videostatsWatchtimeUrl"]["baseUrl"].as_str() {
+        let et = position_secs.max(1.0);
+        let st = (et - 10.0).max(0.0);
+        let extra = format!("&cmt={et:.1}&st={st:.1}&et={et:.1}&state=playing&final=1");
+        if let Ok(req) = ping(wt, &extra) {
+            let _ = req.send().await;
+        }
+    }
     Ok(())
 }
 
@@ -741,8 +901,8 @@ pub fn parse_history(root: &Value) -> HistoryPage {
     // Fallback if YouTube returned flat cards without itemSectionRenderer headers.
     if out.sections.is_empty() {
         let flat = parse_feed(root);
-        if !flat.videos.is_empty() {
-            let mut sec = HistorySection { title: "Recent".into(), ..Default::default() };
+        if !flat.videos.is_empty() || !flat.shorts.is_empty() {
+            let mut sec = HistorySection { title: "Recent".into(), shorts: flat.shorts, ..Default::default() };
             for v in flat.videos {
                 if v.duration_text == "SHORTS" {
                     sec.shorts.push(v);
@@ -786,8 +946,8 @@ fn walk_history(v: &Value, out: &mut HistoryPage, seen: &mut std::collections::H
                 if feed.continuation.is_some() {
                     out.continuation = feed.continuation;
                 }
-                if !feed.videos.is_empty() {
-                    let mut shorts = Vec::new();
+                if !feed.videos.is_empty() || !feed.shorts.is_empty() {
+                    let mut shorts = feed.shorts;
                     let mut videos = Vec::new();
                     for card in feed.videos {
                         if card.duration_text == "SHORTS" {
@@ -879,7 +1039,15 @@ fn walk_feed(v: &Value, out: &mut FeedPage, seen: &mut std::collections::HashSet
                 if let Some(card) = parse_shorts_lockup(svm)
                     && seen.insert(card.video_id.clone())
                 {
-                    out.videos.push(card);
+                    out.shorts.push(card);
+                }
+                return;
+            }
+            if let Some(rir) = map.get("reelItemRenderer") {
+                if let Some(card) = parse_reel_item(rir)
+                    && seen.insert(card.video_id.clone())
+                {
+                    out.shorts.push(card);
                 }
                 return;
             }
@@ -914,7 +1082,13 @@ pub fn parse_watch(root: &Value, video_id: &str) -> WatchData {
                                 .as_str()
                                 .unwrap_or_default()
                                 .to_owned();
-                            data.liked = like_vm["likeStatusEntity"]["likeStatus"].as_str() == Some("LIKE");
+                            let st = like_vm["likeStatusEntity"]["likeStatus"].as_str();
+                            data.liked = st == Some("LIKE")
+                                || like_vm["toggleButtonViewModel"]["toggleButtonViewModel"]["isToggled"].as_bool().unwrap_or(false);
+                            data.disliked = st == Some("DISLIKE")
+                                || seg["dislikeButtonViewModel"]["dislikeButtonViewModel"]["toggleButtonViewModel"]["toggleButtonViewModel"]["isToggled"]
+                                    .as_bool()
+                                    .unwrap_or(false);
                         } else if let Some(tb) = b.get("toggleButtonRenderer")
                             && tb["defaultIcon"]["iconType"].as_str() == Some("LIKE")
                         {
@@ -1070,13 +1244,21 @@ fn walk_notifications(v: &Value, section: Option<&str>, out: &mut Vec<Notificati
 pub fn parse_live_chat(root: &Value) -> LiveChatPage {
     let mut out = LiveChatPage::default();
     let cont_obj = &root["continuationContents"]["liveChatContinuation"];
+    let push_msg = |item: &Value, out: &mut LiveChatPage| {
+        if let Some(msg) = item.get("liveChatTextMessageRenderer") {
+            let author = text(&msg["authorName"]);
+            let body = text(&msg["message"]);
+            if !body.is_empty() {
+                out.messages.push(LiveChatMessage { author, text: body });
+            }
+        }
+    };
     if let Some(actions) = cont_obj["actions"].as_array() {
         for a in actions {
-            if let Some(msg) = a["addChatItemAction"]["item"].get("liveChatTextMessageRenderer") {
-                let author = text(&msg["authorName"]);
-                let body = text(&msg["message"]);
-                if !body.is_empty() {
-                    out.messages.push(LiveChatMessage { author, text: body });
+            push_msg(&a["addChatItemAction"]["item"], &mut out);
+            if let Some(replay_actions) = a["replayChatItemAction"]["actions"].as_array() {
+                for ra in replay_actions {
+                    push_msg(&ra["addChatItemAction"]["item"], &mut out);
                 }
             }
         }
@@ -1087,6 +1269,7 @@ pub fn parse_live_chat(root: &Value) -> LiveChatPage {
                 .as_str()
                 .or_else(|| c["timedContinuationData"]["continuation"].as_str())
                 .or_else(|| c["reloadContinuationData"]["continuation"].as_str())
+                .or_else(|| c["liveChatReplayContinuationData"]["continuation"].as_str())
             {
                 out.continuation = Some(tok.to_owned());
                 break;
@@ -1096,14 +1279,131 @@ pub fn parse_live_chat(root: &Value) -> LiveChatPage {
     out
 }
 
-/// Parse YouTube `www.youtube.com/youtubei/v1/next` comments response (supports both
-/// modern `commentEntityPayload` in `frameworkUpdates` and classic `commentRenderer`).
+fn comment_token_of(cir: &Value) -> Option<String> {
+    cir["continuationEndpoint"]["continuationCommand"]["token"]
+        .as_str()
+        .or_else(|| cir["button"]["buttonRenderer"]["command"]["continuationCommand"]["token"].as_str())
+        .map(str::to_owned)
+}
+
+fn parse_comment_vm(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<YtComment> {
+    let vm = if vm["commentKey"].is_null() && !vm["commentViewModel"].is_null() {
+        &vm["commentViewModel"]
+    } else {
+        vm
+    };
+    let by_key = |k: &Value| k.as_str().and_then(|key| muts.iter().find(|m| m["entityKey"] == key)).map(|m| &m["payload"]);
+    let e = &by_key(&vm["commentKey"])?["commentEntityPayload"];
+    let body = e["properties"]["content"]["content"].as_str().unwrap_or_default().to_owned();
+    if body.is_empty() {
+        return None;
+    }
+    let state = by_key(&vm["toolbarStateKey"]).map(|t| &t["engagementToolbarStateEntityPayload"]);
+    let surface = by_key(&vm["toolbarSurfaceKey"]).map(|p| &p["engagementToolbarSurfaceEntityPayload"]);
+    let act = |k: &str| surface.and_then(|p| p[k]["innertubeCommand"]["performCommentActionEndpoint"]["action"].as_str()).map(str::to_owned);
+    let id = vm["commentId"].as_str().unwrap_or_default().to_owned();
+    let author = e["author"]["displayName"].as_str().unwrap_or("User").to_owned();
+    let avatar = e["author"]["avatarThumbnailUrl"].as_str().map(str::to_owned);
+    let published = e["properties"]["publishedTime"].as_str().unwrap_or_default().to_owned();
+    let likes = e["toolbar"]["likeCountNotliked"]
+        .as_str()
+        .or_else(|| e["toolbar"]["likeCountA11y"].as_str())
+        .unwrap_or_default()
+        .to_owned();
+    let likes_liked = e["toolbar"]["likeCountLiked"].as_str().unwrap_or_default().to_owned();
+    let replies = e["toolbar"]["replyCount"].as_str().unwrap_or_default().to_owned();
+    let like_state = state.and_then(|t| t["likeState"].as_str()).unwrap_or_default();
+    Some(YtComment {
+        id: if id.is_empty() { format!("{author}:{published}") } else { id },
+        author,
+        avatar,
+        published,
+        text: body,
+        likes,
+        likes_liked,
+        replies,
+        liked: like_state == "TOOLBAR_LIKE_STATE_LIKED",
+        disliked: like_state == "TOOLBAR_LIKE_STATE_DISLIKED",
+        like_action: act("likeCommand"),
+        unlike_action: act("unlikeCommand"),
+        dislike_action: act("dislikeCommand"),
+        undislike_action: act("undislikeCommand"),
+        replies_token,
+    })
+}
+
+/// Parse YouTube `www.youtube.com/youtubei/v1/next` comments and replies responses.
 pub fn parse_comments(root: &Value) -> YtCommentsPage {
     let mut out = YtCommentsPage::default();
+    let muts = root["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array().map(Vec::as_slice).unwrap_or(&[]);
 
-    // 1. Modern entity-based comments (`frameworkUpdates.entityBatchUpdate.mutations`)
-    if let Some(mutations) = root["frameworkUpdates"]["entityBatchUpdate"]["mutations"].as_array() {
-        for m in mutations {
+    // 1. Walk ordered `onResponseReceivedEndpoints` items (preserves order, links reply tokens, keeps page continuation separate)
+    for ep in root["onResponseReceivedEndpoints"].as_array().into_iter().flatten() {
+        for key in ["reloadContinuationItemsCommand", "appendContinuationItemsAction"] {
+            for item in ep[key]["continuationItems"].as_array().into_iter().flatten() {
+                if out.total_text.is_empty()
+                    && let Some(hdr) = item.get("commentsHeaderRenderer")
+                {
+                    let t = text(&hdr["countText"]);
+                    if !t.is_empty() {
+                        out.total_text = t;
+                    }
+                }
+                if let Some(thr) = item.get("commentThreadRenderer") {
+                    let rep_r = &thr["replies"]["commentRepliesRenderer"];
+                    let replies_token = rep_r["contents"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .chain(rep_r["subThreads"].as_array().into_iter().flatten())
+                        .find_map(|x| comment_token_of(&x["continuationItemRenderer"]));
+                    if let Some(c) = parse_comment_vm(&thr["commentViewModel"], muts, replies_token.clone()) {
+                        out.comments.push(c);
+                    } else if let Some(cr) = thr["comment"].get("commentRenderer") {
+                        let body = text(&cr["contentText"]);
+                        if !body.is_empty() {
+                            out.comments.push(YtComment {
+                                id: cr["commentId"].as_str().unwrap_or_default().to_owned(),
+                                author: text(&cr["authorText"]),
+                                avatar: best_thumb(&cr["authorThumbnail"]),
+                                published: text(&cr["publishedTimeText"]),
+                                text: body,
+                                likes: text(&cr["voteCount"]),
+                                replies: text(&rep_r["viewReplies"]["buttonRenderer"]["text"]),
+                                replies_token,
+                                ..Default::default()
+                            });
+                        }
+                    }
+                } else if !item["commentViewModel"].is_null() {
+                    if let Some(c) = parse_comment_vm(&item["commentViewModel"], muts, None) {
+                        out.comments.push(c);
+                    }
+                } else if let Some(cr) = item.get("commentRenderer") {
+                    let body = text(&cr["contentText"]);
+                    if !body.is_empty() {
+                        out.comments.push(YtComment {
+                            id: cr["commentId"].as_str().unwrap_or_default().to_owned(),
+                            author: text(&cr["authorText"]),
+                            avatar: best_thumb(&cr["authorThumbnail"]),
+                            published: text(&cr["publishedTimeText"]),
+                            text: body,
+                            likes: text(&cr["voteCount"]),
+                            ..Default::default()
+                        });
+                    }
+                } else if out.continuation.is_none()
+                    && let Some(tok) = comment_token_of(&item["continuationItemRenderer"])
+                {
+                    out.continuation = Some(tok);
+                }
+            }
+        }
+    }
+
+    // 2. Fallback: direct `commentEntityPayload` scan if `onResponseReceivedEndpoints` yielded none
+    if out.comments.is_empty() {
+        for m in muts {
             if let Some(p) = m["payload"].get("commentEntityPayload") {
                 let props = &p["properties"];
                 let author_obj = &p["author"];
@@ -1113,21 +1413,22 @@ pub fn parse_comments(root: &Value) -> YtCommentsPage {
                     continue;
                 }
                 let author = author_obj["displayName"].as_str().unwrap_or("User").to_owned();
-                let avatar = author_obj["avatarThumbnailUrl"].as_str().map(str::to_owned);
                 let published = props["publishedTime"].as_str().unwrap_or_default().to_owned();
-                let likes = toolbar["likeCountNotliked"]
-                    .as_str()
-                    .or_else(|| toolbar["likeCountA11y"].as_str())
-                    .unwrap_or_default()
-                    .to_owned();
-                let replies = toolbar["replyCount"].as_str().unwrap_or_default().to_owned();
-                out.comments.push(YtComment { author, avatar, published, text: body, likes, replies });
+                out.comments.push(YtComment {
+                    id: props["commentId"].as_str().map(str::to_owned).unwrap_or_else(|| format!("{author}:{published}")),
+                    author,
+                    avatar: author_obj["avatarThumbnailUrl"].as_str().map(str::to_owned),
+                    published,
+                    text: body,
+                    likes: toolbar["likeCountNotliked"].as_str().or_else(|| toolbar["likeCountA11y"].as_str()).unwrap_or_default().to_owned(),
+                    likes_liked: toolbar["likeCountLiked"].as_str().unwrap_or_default().to_owned(),
+                    replies: toolbar["replyCount"].as_str().unwrap_or_default().to_owned(),
+                    ..Default::default()
+                });
             }
         }
+        walk_comments_meta(root, &mut out);
     }
-
-    // 2. Classic `commentRenderer` fallback + total count header + next continuation token
-    walk_comments_meta(root, &mut out);
     out
 }
 
@@ -1153,21 +1454,22 @@ fn walk_comments_meta(v: &Value, out: &mut YtCommentsPage) {
                 let body = text(&cr["contentText"]);
                 if !body.is_empty() {
                     out.comments.push(YtComment {
+                        id: cr["commentId"].as_str().unwrap_or_default().to_owned(),
                         author: text(&cr["authorText"]),
                         avatar: best_thumb(&cr["authorThumbnail"]),
                         published: text(&cr["publishedTimeText"]),
                         text: body,
                         likes: text(&cr["voteCount"]),
-                        replies: String::new(),
+                        ..Default::default()
                     });
                 }
                 return;
             }
             if out.continuation.is_none()
                 && let Some(ci) = map.get("continuationItemRenderer")
-                && let Some(tok) = ci["continuationEndpoint"]["continuationCommand"]["token"].as_str()
+                && let Some(tok) = comment_token_of(ci)
             {
-                out.continuation = Some(tok.to_owned());
+                out.continuation = Some(tok);
             }
             for child in map.values() {
                 walk_comments_meta(child, out);
@@ -1274,6 +1576,31 @@ fn parse_shorts_lockup(v: &Value) -> Option<VideoCard> {
     }
     let title = text(&v["overlayMetadata"]["primaryText"]);
     let views_text = text(&v["overlayMetadata"]["secondaryText"]);
+    let thumbnail = best_thumb(&v["thumbnail"]).unwrap_or_else(|| fallback_thumb(&video_id));
+    Some(VideoCard {
+        video_id,
+        title: if title.is_empty() { "Short".into() } else { title },
+        channel_name: String::new(),
+        channel_id: None,
+        channel_avatar: None,
+        thumbnail,
+        duration_text: "SHORTS".into(),
+        views_text,
+        published_text: String::new(),
+        is_live: false,
+    })
+}
+
+fn parse_reel_item(v: &Value) -> Option<VideoCard> {
+    let video_id = v["videoId"]
+        .as_str()
+        .or_else(|| v["navigationEndpoint"]["reelWatchEndpoint"]["videoId"].as_str())?
+        .to_owned();
+    if video_id.is_empty() {
+        return None;
+    }
+    let title = text(&v["headline"]);
+    let views_text = text(&v["viewCountText"]);
     let thumbnail = best_thumb(&v["thumbnail"]).unwrap_or_else(|| fallback_thumb(&video_id));
     Some(VideoCard {
         video_id,

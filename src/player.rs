@@ -504,9 +504,21 @@ impl VideoPlayer {
     }
 
     fn render_gl(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo) {
-        let vp = info.viewport_in_pixels();
-        let w = vp.width_px.max(1);
-        let h = vp.height_px.max(1);
+        if !info.viewport.is_finite() {
+            return;
+        }
+        // Use the full unclipped logical viewport so scrolling partially off-screen crops cleanly
+        // via gl.scissor instead of squishing/shrinking the video frame, clamped safely to screen bounds.
+        let ppp = info.pixels_per_point;
+        let max_w = (info.screen_size_px[0] as i32).clamp(1, 4096);
+        let max_h = (info.screen_size_px[1] as i32).clamp(1, 4096);
+        let full_left = (info.viewport.left() * ppp).round() as i32;
+        let full_right = (info.viewport.right() * ppp).round() as i32;
+        let full_top = (info.viewport.top() * ppp).round() as i32;
+        let full_bot = (info.viewport.bottom() * ppp).round() as i32;
+        let w = (full_right - full_left).clamp(1, max_w);
+        let h = (full_bot - full_top).clamp(1, max_h);
+        let full_from_bottom = max_h - full_bot;
 
         let mut inner = self.inner.lock().unwrap();
         if matches!(inner.render, RenderBackend::None) {
@@ -596,10 +608,10 @@ impl VideoPlayer {
                 0,
                 t.w,
                 t.h,
-                vp.left_px,
-                vp.from_bottom_px,
-                vp.left_px + vp.width_px,
-                vp.from_bottom_px + vp.height_px,
+                full_left,
+                full_from_bottom,
+                full_left + w,
+                full_from_bottom + h,
                 glow::COLOR_BUFFER_BIT,
                 glow::LINEAR,
             );

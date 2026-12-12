@@ -185,8 +185,11 @@ pub enum Req {
     YtSearch { query: String, params: Option<String>, continuation: Option<String> },
     YtNotifications,
     YtLiveChat(String),
+    YtLiveChatReplay { continuation: String, offset_ms: u64 },
     YtWatch(String),
     YtComments { video_id: String, continuation: String, append: bool },
+    YtCommentReplies { comment_id: String, continuation: String, append: bool },
+    YtCommentAction(String),
     YtPlaybackPlan(String),
     YtHoverPlan(String),
     YtChannel { id: String, params: Option<String>, continuation: Option<String> },
@@ -195,7 +198,7 @@ pub enum Req {
     YtDislikes(String),
     YtSaveToPlaylist { playlist_id: String, video_id: String },
     YtCreatePlaylist { title: String, video_id: String },
-    YtReportWatch(String),
+    YtReportWatch { video_id: String, position_secs: f64 },
     YtDownload { video_id: String, title: String },
 }
 
@@ -269,21 +272,21 @@ impl Req {
             Req::YtPlaylists(_) | Req::YtPlaylist { .. } => "Playlists",
             Req::YtSearch { .. } => "YouTube Search",
             Req::YtNotifications => "Notifications",
-            Req::YtLiveChat(_) => "Live chat",
-            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) | Req::YtComments { .. } => "Watch",
+            Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } => "Live chat",
+            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) => "Watch",
             Req::YtChannel { .. } => "Channel",
             Req::YtSubscribe { .. } => "Subscribe",
             Req::YtRate { .. } => "Rate video",
             Req::YtDislikes(_) => "Dislikes",
             Req::YtSaveToPlaylist { .. } | Req::YtCreatePlaylist { .. } => "Save to playlist",
-            Req::YtReportWatch(_) => "Watch history sync",
+            Req::YtReportWatch { .. } => "Watch history sync",
             Req::YtDownload { .. } => "Download video",
         }
     }
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtDislikes(_) | Req::YtReportWatch(_) | Req::YtGuide | Req::YtHoverPlan(_) | Req::YtComments { .. })
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } | Req::YtDislikes(_) | Req::YtReportWatch { .. } | Req::YtGuide | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_))
     }
 }
 
@@ -706,6 +709,7 @@ pub enum Resp {
     YtSearch { query: String, page: yt::FeedPage, append: bool },
     YtWatch(Box<yt::WatchData>),
     YtComments { video_id: String, page: yt::YtCommentsPage, append: bool },
+    YtCommentReplies { comment_id: String, page: yt::YtCommentsPage, append: bool },
     YtPlaybackPlan(Box<innertube::PlaybackPlan>),
     YtHoverPlan { video_id: String, plan: Box<innertube::PlaybackPlan> },
     YtChannel { data: Box<yt::ChannelData>, append: bool },
@@ -1316,6 +1320,8 @@ pub struct Backend {
     backup_stream: Arc<std::sync::atomic::AtomicBool>,
     /// Explicit songs are hidden: a music video's song version has to be clean.
     clean: Arc<std::sync::atomic::AtomicBool>,
+    /// YouTube Incognito mode: sends YouTube browse/search/watch requests unauthenticated.
+    yt_incognito: Arc<std::sync::atomic::AtomicBool>,
     /// The visionOS player's file URLs were refused past 1 MiB this session (YouTube
     /// wants a PO token for them on this network): songs play from its HLS segments.
     visionos_hls: Arc<std::sync::atomic::AtomicBool>,
@@ -1355,7 +1361,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), yt_incognito: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -1681,11 +1687,16 @@ impl Backend {
         }
     }
 
+    pub fn set_yt_incognito(&self, on: bool) {
+        self.yt_incognito.store(on, Ordering::Relaxed);
+    }
+
     /// `epoch`: the sign-in and channel `req` was asked as, taken when it was sent.
     async fn handle(&self, req: Req, epoch: u64) -> Option<Resp> {
         let api = &*self.api;
         // Personalised pages ask as the account when signed in, like music.youtube.com.
         let me = self.is_logged_in();
+        let yt_me = me && !self.yt_incognito.load(Ordering::Relaxed);
         let (what, quiet) = (req.name(), req.quiet());
         let res: anyhow::Result<Option<Resp>> = async {
             Ok(Some(match req {
@@ -2205,11 +2216,11 @@ impl Backend {
                 Req::Reachable => Resp::Reachable(ytmapi::reachable(&self.http()).await),
                 Req::YtHome(cont) => {
                     let append = cont.is_some();
-                    Resp::YtHome { page: yt::home(api, cont.as_deref(), me).await?, append }
+                    Resp::YtHome { page: yt::home(api, cont.as_deref(), yt_me).await?, append }
                 }
                 Req::YtShorts(cont) => {
                     let append = cont.is_some();
-                    Resp::YtShorts { page: yt::shorts(api, cont.as_deref(), me).await?, append }
+                    Resp::YtShorts { page: yt::shorts(api, cont.as_deref(), yt_me).await?, append }
                 }
                 Req::YtSubscriptions(cont) => {
                     let append = cont.is_some();
@@ -2238,11 +2249,12 @@ impl Backend {
                 }
                 Req::YtSearch { query, params, continuation } => {
                     let append = continuation.is_some();
-                    let page = yt::search(api, &query, params.as_deref(), continuation.as_deref(), me).await?;
+                    let page = yt::search(api, &query, params.as_deref(), continuation.as_deref(), yt_me).await?;
                     Resp::YtSearch { query, page, append }
                 }
                 Req::YtNotifications => Resp::YtNotifications(yt::notifications(api).await?),
                 Req::YtLiveChat(tok) => Resp::YtLiveChat(yt::live_chat(api, &tok, me).await?),
+                Req::YtLiveChatReplay { continuation, offset_ms } => Resp::YtLiveChat(yt::live_chat_replay(api, &continuation, offset_ms, me).await?),
                 Req::YtDownload { video_id, title } => {
                     let dir = directories::UserDirs::new()
                         .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
@@ -2265,10 +2277,20 @@ impl Backend {
                     std::fs::write(&out_path, &bytes)?;
                     Resp::YtDownloaded { path: out_path.display().to_string() }
                 }
-                Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, me).await?)),
+                Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, yt_me).await?)),
                 Req::YtComments { video_id, continuation, append } => {
                     let page = yt::comments(api, &continuation, me).await?;
                     Resp::YtComments { video_id, page, append }
+                }
+                Req::YtCommentReplies { comment_id, continuation, append } => {
+                    let page = yt::comments(api, &continuation, me).await?;
+                    Resp::YtCommentReplies { comment_id, page, append }
+                }
+                Req::YtCommentAction(action) => {
+                    if me {
+                        let _ = yt::comment_action(api, &action).await;
+                    }
+                    return Ok(None);
                 }
                 Req::YtPlaybackPlan(video_id) => {
                     let visitor = api.visitor_data(false).await.unwrap_or_default();
@@ -2315,8 +2337,10 @@ impl Backend {
                     let playlist_id = yt::create_playlist(api, &title, &video_id).await?;
                     Resp::YtPlaylistCreated { playlist_id, title, video_id }
                 }
-                Req::YtReportWatch(playback_url) => {
-                    let _ = yt::report_watch_history(api, &playback_url).await;
+                Req::YtReportWatch { video_id, position_secs } => {
+                    if yt_me {
+                        let _ = yt::report_watch_history(api, &video_id, position_secs).await;
+                    }
                     return Ok(None);
                 }
             }))

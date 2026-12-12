@@ -913,6 +913,7 @@ impl App {
             | Resp::YtSearch { .. }
             | Resp::YtWatch(_)
             | Resp::YtComments { .. }
+            | Resp::YtCommentReplies { .. }
             | Resp::YtPlaybackPlan(_)
             | Resp::YtHoverPlan { .. }
             | Resp::YtChannel { .. }

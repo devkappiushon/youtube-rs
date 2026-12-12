@@ -1181,8 +1181,7 @@ impl App {
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
-        // Load 1, which Home waits for (`home_load`).
-        backend.request_load(Req::Home(None), 1);
+        // YouTube Video is the default home; only preload YouTube Music Home when Music mode is opened.
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
         // Opening on the Library asks for it below, as visiting the page does.
@@ -1413,13 +1412,9 @@ impl App {
             update_announced: false,
             update_seen: get("update_seen"),
             notes_dialog: None,
-            // First launch of a newer version than last time: show what changed.
-            // YTM_WHATS_NEW=1 shows the card for this version regardless.
-            whats_new: {
-                let current = crate::update::current_version();
-                let last = get("last_version");
-                (std::env::var_os("YTM_WHATS_NEW").is_some() || last.is_some_and(|v| crate::update::newer(&current, &v))).then_some(current)
-            },
+            // Upstream ytm-rs release notes disabled in youtube-rs so stock ytm-rs
+            // dialogs don't appear or suggest overwriting this fork.
+            whats_new: None,
             restart_for_update: false,
             proxy_saved: crate::proxy::active().clone(),
             proxy_mode: crate::proxy::active().clone(),
@@ -2263,10 +2258,12 @@ impl eframe::App for App {
         if let Some(next_id) = self.yt.pending_watch.take() {
             self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(next_id))));
         }
-        if let Some(report_url) = self.yt.pending_report_url.take()
+        if let Some((video_id, position_secs)) = self.yt.pending_report_watch.take()
             && self.logged_in
+            && !self.yt.incognito
+            && !self.yt.history_paused
         {
-            self.backend.request(Req::YtReportWatch(report_url));
+            self.backend.request(Req::YtReportWatch { video_id, position_secs });
         }
         if let Some(msg) = self.yt.saved_toast.take() {
             self.toast(msg);
@@ -2536,6 +2533,13 @@ impl eframe::App for App {
             youtube::show_os_pip(ui, &mut self.yt, use_gl);
             return;
         }
+        if self.fullscreen && watching_yt {
+            let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+            if let youtube::YtNav::ToggleFullscreen = youtube::show_fullscreen(ui, &mut self.yt, use_gl) {
+                self.set_fullscreen(&ctx, false);
+            }
+            return;
+        }
         if self.fullscreen && !(self.np_open && self.current().is_some()) && !watching_yt && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
             self.set_fullscreen(&ctx, false);
         }
@@ -2546,11 +2550,7 @@ impl eframe::App for App {
                 self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(id))));
             }
         }
-        if self.yt.hover_video_id.is_some()
-            && !matches!(self.page, Page::YouTube(YtPage::Home | YtPage::Subscriptions | YtPage::Search(_) | YtPage::Channel(_)))
-        {
-            self.yt.stop_hover();
-        }
+        self.yt.finish_hover_frame(&ctx, &self.backend);
         youtube::show_save_dialog(&ctx, &mut self.yt, &self.backend);
         youtube::show_shortcuts_modal(&ctx, &mut self.yt);
         youtube::show_rich_toast(&ctx, &mut self.yt);

@@ -256,6 +256,15 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     super::youtube::YtNav::None => {}
                     super::youtube::YtNav::Home => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home))),
                     super::youtube::YtNav::Watch(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(id)))),
+                    super::youtube::YtNav::Short(card) => {
+                        if let Some(pos) = app.yt.shorts.videos.iter().position(|s| s.video_id == card.video_id) {
+                            app.yt.shorts_idx = pos;
+                        } else {
+                            app.yt.shorts.videos.insert(0, card);
+                            app.yt.shorts_idx = 0;
+                        }
+                        app.actions.push(Action::Go(Page::YouTube(super::YtPage::Shorts)));
+                    }
                     super::youtube::YtNav::Channel(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Channel(id)))),
                     super::youtube::YtNav::Playlist(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Playlist(id)))),
                     super::youtube::YtNav::PlayQueue { title, videos, shuffle } => {
@@ -269,6 +278,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     }
                     super::youtube::YtNav::Chip(tok) => {
                         if matches!(yt_page, super::YtPage::Home) {
+                            app.yt.home.videos.clear();
+                            app.yt.home.shorts.clear();
                             app.yt.loading_feed = true;
                             app.backend.request(crate::backend::Req::YtHome(tok));
                         } else if matches!(yt_page, super::YtPage::Playlists) {
