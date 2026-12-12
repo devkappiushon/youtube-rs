@@ -735,9 +735,35 @@ impl App {
         // In YouTube mode, don't let music shortcuts (Space, arrows, L, Q, etc.) hijack
         // playback or start the background music engine.
         if !self.music_mode {
-            let toggle_sidebar = !editing && ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::B));
+            let (toggle_sidebar, focus_search, toggle_help) = ctx.input(|i| {
+                let sb = !editing && i.modifiers.ctrl && i.key_pressed(egui::Key::B);
+                let sr = !typing && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift && i.key_pressed(egui::Key::Slash);
+                let hp = !typing
+                    && !i.modifiers.ctrl
+                    && !i.modifiers.alt
+                    && (i.key_pressed(egui::Key::Questionmark) || (i.modifiers.shift && i.key_pressed(egui::Key::Slash)));
+                (sb, sr, hp)
+            });
             if toggle_sidebar {
                 self.sidebar_collapsed = !self.sidebar_collapsed;
+            }
+            if focus_search {
+                self.search_refocus = true;
+            }
+            if toggle_help {
+                self.yt.shortcuts_open = !self.yt.shortcuts_open;
+            }
+            if esc && self.yt.shortcuts_open {
+                self.yt.shortcuts_open = false;
+                return;
+            }
+            if back {
+                self.nav_back(ctx);
+            } else if fwd {
+                self.nav_forward();
+            }
+            if refresh {
+                self.refresh();
             }
             if quit {
                 self.quit(ctx);

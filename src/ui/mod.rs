@@ -2552,6 +2552,7 @@ impl eframe::App for App {
             self.yt.stop_hover();
         }
         youtube::show_save_dialog(&ctx, &mut self.yt, &self.backend);
+        youtube::show_shortcuts_modal(&ctx, &mut self.yt);
         youtube::show_rich_toast(&ctx, &mut self.yt);
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         crate::shader::set_glass_on(self.glass_on);

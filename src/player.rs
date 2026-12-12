@@ -315,9 +315,9 @@ impl VideoPlayer {
 
         let init = (|| -> anyhow::Result<()> {
             set_opt("vo", "libmpv")?;
-            // Use `auto-copy` instead of zero-copy VA-API to avoid Intel Iris Xe / Mesa FBO
-            // horizontal-line corruption on AV1/VP9 hardware decode while keeping fast GPU decode.
-            set_opt("hwdec", "auto-copy")?;
+            // Use multi-threaded software decoding (`dav1d`/FFmpeg) to completely avoid
+            // Intel VA-API hardware-decoder black-speck corruption on AV1/VP9 streams.
+            set_opt("hwdec", "no")?;
             set_opt("vd-lavc-threads", "0")?;
             set_opt("opengl-pbo", "no")?;
             set_opt("keep-open", "yes")?;
@@ -440,6 +440,11 @@ impl VideoPlayer {
     pub fn set_speed(&self, speed: f64) -> anyhow::Result<()> {
         let inner = self.inner.lock().unwrap();
         Self::set_double(inner.handle, "speed", speed.clamp(0.25, 4.0))
+    }
+
+    pub fn set_stable_volume(&self, on: bool) -> anyhow::Result<()> {
+        let inner = self.inner.lock().unwrap();
+        Self::set_str(inner.handle, "af", if on { "lavfi=[dynaudnorm]" } else { "" })
     }
 
     /// Step forward one frame (pauses if playing, just like YouTube's `.` key).
@@ -572,16 +577,18 @@ impl VideoPlayer {
                 MpvRenderParam { param_type: MPV_RENDER_PARAM_INVALID, data: ptr::null_mut() },
             ];
             unsafe {
-                // Ensure egui's scissor state does not clip mpv's offscreen FBO render pass.
+                // Disable scissor during mpv's offscreen FBO render pass so egui's scissor never clips it.
                 gl.disable(glow::SCISSOR_TEST);
                 let _ = mpv_render_context_render(*ctx, params.as_mut_ptr());
                 mpv_render_context_report_swap(*ctx);
-                gl.enable(glow::SCISSOR_TEST);
             }
         }
 
-        // Blit offscreen FBO into egui's default framebuffer at the exact viewport rect.
+        // Restore egui's exact clip scissor (mpv modifies GL scissor internally!) before blitting to screen.
+        let clip = info.clip_rect_in_pixels();
         unsafe {
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(t.fbo));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, None);
             gl.blit_framebuffer(
