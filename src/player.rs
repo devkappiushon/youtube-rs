@@ -174,7 +174,66 @@ unsafe extern "C" fn get_gl_proc_address(_ctx: *mut c_void, name: *const c_char)
     }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "windows")]
+unsafe extern "C" fn get_gl_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    use std::sync::OnceLock;
+    type WglGetProc = unsafe extern "system" fn(*const c_char) -> *mut c_void;
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn LoadLibraryA(lpLibFileName: *const c_char) -> *mut c_void;
+        fn GetProcAddress(hModule: *mut c_void, lpProcName: *const c_char) -> *mut c_void;
+    }
+
+    static OPENGL32: OnceLock<(usize, Option<WglGetProc>)> = OnceLock::new();
+    let &(module_addr, wgl_get_proc) = OPENGL32.get_or_init(|| unsafe {
+        let h = LoadLibraryA(c"opengl32.dll".as_ptr());
+        if h.is_null() {
+            return (0, None);
+        }
+        let sym = GetProcAddress(h, c"wglGetProcAddress".as_ptr());
+        let f = if sym.is_null() {
+            None
+        } else {
+            Some(std::mem::transmute::<*mut c_void, WglGetProc>(sym))
+        };
+        (h as usize, f)
+    });
+
+    unsafe {
+        if let Some(f) = wgl_get_proc {
+            let p = f(name);
+            let addr = p as usize;
+            // Per MSDN, wglGetProcAddress returns 0, 1, 2, 3, or -1 (usize::MAX) when not found.
+            if addr > 3 && addr != usize::MAX {
+                return p;
+            }
+        }
+        if module_addr != 0 {
+            return GetProcAddress(module_addr as *mut c_void, name);
+        }
+        ptr::null_mut()
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" fn get_gl_proc_address(_ctx: *mut c_void, name: *const c_char) -> *mut c_void {
+    use std::sync::OnceLock;
+    static GL_FRAMEWORK: OnceLock<usize> = OnceLock::new();
+    let handle = *GL_FRAMEWORK.get_or_init(|| unsafe {
+        libc::dlopen(c"/System/Library/Frameworks/OpenGL.framework/OpenGL".as_ptr(), libc::RTLD_LAZY | libc::RTLD_LOCAL) as usize
+    });
+    unsafe {
+        if handle != 0 {
+            let p = libc::dlsym(handle as *mut c_void, name);
+            if !p.is_null() {
+                return p;
+            }
+        }
+        libc::dlsym(libc::RTLD_DEFAULT, name)
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
 unsafe extern "C" fn get_gl_proc_address(_ctx: *mut c_void, _name: *const c_char) -> *mut c_void {
     ptr::null_mut()
 }
@@ -183,6 +242,7 @@ unsafe extern "C" fn get_gl_proc_address(_ctx: *mut c_void, _name: *const c_char
 
 struct WakeState {
     needs_redraw: AtomicBool,
+    gl_failed: AtomicBool,
     repaint: Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
 }
 
@@ -380,6 +440,7 @@ impl VideoPlayer {
 
         let wake = Arc::new(WakeState {
             needs_redraw: AtomicBool::new(false),
+            gl_failed: AtomicBool::new(false),
             repaint: Mutex::new(None),
         });
         let wake_ptr = Arc::into_raw(wake.clone());
@@ -538,9 +599,10 @@ impl VideoPlayer {
     }
 
     /// Paint the current video frame into `rect` inside `ui`.
-    /// Uses zero-copy OpenGL FBO blitting on `glow` and software rendering on `wgpu`.
+    /// Uses zero-copy OpenGL FBO blitting on `glow` and automatically falls back to software
+    /// rendering on `wgpu` or if OpenGL context init fails on a driver.
     pub fn paint(&self, ui: &mut egui::Ui, rect: egui::Rect, use_opengl: bool) {
-        if use_opengl {
+        if use_opengl && !self.wake.gl_failed.load(Ordering::Acquire) {
             let player = self.clone();
             let cb = egui::PaintCallback {
                 rect,
@@ -585,7 +647,13 @@ impl VideoPlayer {
             let mut ctx: *mut MpvRenderContext = ptr::null_mut();
             let rc = unsafe { mpv_render_context_create(&mut ctx, inner.handle, params.as_mut_ptr()) };
             if rc < 0 || ctx.is_null() {
-                log::error!("libmpv OpenGL render context init failed: {}", mpv_err(rc));
+                log::error!("libmpv OpenGL render context init failed ({}); falling back to software renderer", mpv_err(rc));
+                self.wake.gl_failed.store(true, Ordering::Release);
+                if let Ok(guard) = self.wake.repaint.lock()
+                    && let Some(cb) = guard.as_ref()
+                {
+                    cb();
+                }
                 return;
             }
             unsafe {
