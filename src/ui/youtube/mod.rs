@@ -166,6 +166,7 @@ pub struct YoutubeState {
     pub audio_only: bool,
     pub autoplay: bool,
     pub eof_handled: bool,
+    pub refresh_resume_at: Option<(String, f64)>,
     pub pending_watch: Option<String>,
     pub pending_report_watch: Option<(String, f64)>,
     pub last_reported_pos: f64,
@@ -360,6 +361,7 @@ impl Default for YoutubeState {
             audio_only: false,
             autoplay: false,
             eof_handled: false,
+            refresh_resume_at: None,
             pending_watch: None,
             pending_report_watch: None,
             last_reported_pos: -100.0,
@@ -395,6 +397,25 @@ impl YoutubeState {
         if let Some(p) = &self.player {
             p.set_repaint_callback(move || ctx.request_repaint());
         }
+    }
+
+    /// Refresh the currently playing Watch page: reloads Up Next, comments, metadata,
+    /// and restarts the video stream from the exact current playback position (e.g. 3:00 -> 3:00).
+    pub fn refresh_watch(&mut self, video_id: &str, backend: &Backend) {
+        let already_offline = self.active_video_id.as_deref() == Some(video_id)
+            && self.watch.as_ref().is_some_and(|w| w.channel_name == "Downloaded • Offline");
+        if already_offline {
+            return;
+        }
+        let resume_at = if self.active_video_id.as_deref() == Some(video_id) {
+            self.status.position.max(0.0)
+        } else {
+            0.0
+        };
+        // Clear `plan` so `open_watch` does not early-return, then record the exact resume point.
+        self.plan = None;
+        self.open_watch(video_id, backend);
+        self.refresh_resume_at = Some((video_id.to_owned(), resume_at));
     }
 
     /// Start watching `video_id`: fetches Watch metadata, full `PlaybackPlan`, and SponsorBlock segments.
@@ -935,16 +956,23 @@ impl YoutubeState {
                 self.loading_watch = false;
                 let target_h = if self.auto_quality { self.auto_target_height() } else { self.preferred_height };
                 self.active_quality_idx = plan.pick_quality_index(target_h);
-                let resume_at = if self.incognito {
-                    0.0
-                } else {
-                    self.watch_progress
-                        .get(&plan.video_id)
-                        .copied()
-                        .filter(|(p, d)| *p > 5.0 && *p < *d - 10.0)
-                        .map(|(p, _)| p)
-                        .unwrap_or(0.0)
-                };
+                let forced_resume = self
+                    .refresh_resume_at
+                    .take()
+                    .filter(|(id, _)| id == &plan.video_id)
+                    .map(|(_, s)| s);
+                let resume_at = forced_resume.unwrap_or_else(|| {
+                    if self.incognito {
+                        0.0
+                    } else {
+                        self.watch_progress
+                            .get(&plan.video_id)
+                            .copied()
+                            .filter(|(p, d)| *p > 5.0 && *p < *d - 10.0)
+                            .map(|(p, _)| p)
+                            .unwrap_or(0.0)
+                    }
+                });
                 self.plan = Some(std::sync::Arc::new((**plan).clone()));
                 self.start_current_plan(resume_at);
                 true
@@ -1319,6 +1347,7 @@ fn paint_storyboard_preview(ui: &Ui, spec: &str, hover_sec: f64, duration: f64, 
     ui.painter().rect_filled(rect, cr, Color32::from_rgb(16, 16, 16));
     ui.painter().rect_stroke(rect, cr, egui::Stroke::new(1.5, Color32::WHITE), egui::StrokeKind::Outside);
 
+    track_storyboard_image(ui.ctx(), &url);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::from_uri(&url).load_for_size(ui.ctx(), box_size * 4.0) {
         let uv = Rect::from_min_max(
             pos2(col as f32 / cols as f32, row as f32 / rows as f32),
@@ -1416,7 +1445,7 @@ fn skeleton_rows(ui: &mut Ui, count: usize, thumb_size: Vec2) {
 fn track_remote_image(ctx: &egui::Context, url: &str) {
     use std::collections::VecDeque;
     use std::sync::{Mutex, OnceLock};
-    const MAX_IMAGES: usize = 220;
+    const MAX_IMAGES: usize = 90;
     if !url.starts_with("http") {
         return;
     }
@@ -1433,6 +1462,34 @@ fn track_remote_image(ctx: &egui::Context, url: &str) {
     }
     q.push_back(url.to_owned());
     while q.len() > MAX_IMAGES {
+        if let Some(oldest) = q.pop_front() {
+            ctx.forget_image(&oldest);
+        }
+    }
+}
+
+/// Separate tiny LRU for large storyboard sprite sheets (4–8 MB each decoded) so seekbar
+/// scrubbing across many videos never accumulates VRAM/RAM.
+fn track_storyboard_image(ctx: &egui::Context, url: &str) {
+    use std::collections::VecDeque;
+    use std::sync::{Mutex, OnceLock};
+    const MAX_SHEETS: usize = 4;
+    if !url.starts_with("http") {
+        return;
+    }
+    static LRU: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+    let lock = LRU.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_SHEETS + 2)));
+    let Ok(mut q) = lock.lock() else { return };
+    if let Some(pos) = q.iter().position(|u| u == url) {
+        if pos + 1 != q.len()
+            && let Some(u) = q.remove(pos)
+        {
+            q.push_back(u);
+        }
+        return;
+    }
+    q.push_back(url.to_owned());
+    while q.len() > MAX_SHEETS {
         if let Some(oldest) = q.pop_front() {
             ctx.forget_image(&oldest);
         }

@@ -427,8 +427,8 @@ impl VideoPlayer {
             set_opt("input-default-bindings", "no")?;
             set_opt("input-vo-keyboard", "no")?;
             set_opt("cache", "yes")?;
-            set_opt("demuxer-max-bytes", if preview { "4MiB" } else { "64MiB" })?;
-            set_opt("demuxer-max-back-bytes", if preview { "1MiB" } else { "32MiB" })?;
+            set_opt("demuxer-max-bytes", if preview { "4MiB" } else { "32MiB" })?;
+            set_opt("demuxer-max-back-bytes", if preview { "1MiB" } else { "16MiB" })?;
             set_opt("network-timeout", "15")?;
             check(unsafe { mpv_initialize(handle) })
         })();

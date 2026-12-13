@@ -1754,6 +1754,56 @@ impl App {
     /// it is until the new data arrives. Unlike a visit, it also reloads a list kept from
     /// the last few minutes and the search already shown.
     fn refresh(&mut self) {
+        match &self.page.clone() {
+            Page::YouTube(YtPage::Watch(id)) => {
+                self.yt.refresh_watch(id, &self.backend);
+                self.loading = false;
+                return;
+            }
+            Page::YouTube(YtPage::Home) => {
+                self.yt.home.videos.clear();
+                self.yt.home.shorts.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::Shorts) => {
+                self.yt.shorts.shorts.clear();
+                self.yt.shorts.videos.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::Subscriptions) => {
+                self.yt.subs.videos.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::History) => {
+                self.yt.history.sections.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::Playlists) => {
+                self.yt.playlists.playlists.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::WatchLater) => {
+                self.yt.watch_later.videos.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::LikedVideos) => {
+                self.yt.liked_videos.videos.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::Search(_)) => {
+                self.yt.search.videos.clear();
+                self.yt.search.shorts.clear();
+                self.yt.last_continuation = None;
+            }
+            Page::YouTube(YtPage::Channel(_)) => {
+                self.yt.channel = None;
+            }
+            Page::YouTube(YtPage::Downloads) => {
+                self.yt.refresh_saved_downloads();
+                return;
+            }
+            _ => {}
+        }
         let liked_out = matches!(self.page, Page::Library(LibTab::Songs | LibTab::Saved)) && !self.logged_in;
         if let Some(id) = self.page_list().filter(|_| !liked_out).map(str::to_owned)
             && let Some(s) = self.lists.load(&id, matches!(self.page, Page::Album(_)), false)
@@ -1904,6 +1954,8 @@ impl App {
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads) => true,
             Page::Library(_) => self.library.is_some(),
+            // YouTube pages render their own skeleton/inline loaders; never pin the Music topbar spinner.
+            Page::YouTube(_) => true,
             _ => false,
         };
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));

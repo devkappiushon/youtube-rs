@@ -254,6 +254,7 @@ pub fn show_search(ui: &mut Ui, query: &str, feed: &FeedPage, state: &mut Youtub
                     ui.add_space(10.0);
                     ui.horizontal(|ui| {
                         if let Some(av) = &card.channel_avatar {
+                            track_remote_image(ui.ctx(), av);
                             let av_img = egui::Image::from_uri(av).fit_to_exact_size(vec2(24.0, 24.0)).corner_radius(CornerRadius::same(12));
                             if ui.add(av_img.sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
                                 && let Some(cid) = &card.channel_id

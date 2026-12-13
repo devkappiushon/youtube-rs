@@ -252,6 +252,7 @@ impl App {
 
     fn on_resp(&mut self, r: Resp, now: f64) {
         if self.yt.on_resp(&r) {
+            self.loading = false;
             return;
         }
         match r {

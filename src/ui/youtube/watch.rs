@@ -321,8 +321,18 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 state.show_osd("Sleep timer ended", now);
             }
 
+            // End-screen YouTube video recommendations overlay (shown when video finishes and Autoplay is off)
+            let is_live_watch = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
+            let is_ended = !is_live_watch
+                && state.status.duration > 1.0
+                && (state.status.eof || state.status.position >= state.status.duration - 0.5);
+            if is_ended && paint_end_screen_overlay(ui, rect, state, nav) {
+                overlay_interacted = true;
+            }
+
             // Overlaid YouTube bottom controls (smooth black gradient fade + full-width seekbar + frosted left/right pills)
-            let show_controls = ui.rect_contains_pointer(rect)
+            let show_controls = is_ended
+                || ui.rect_contains_pointer(rect)
                 || state.status.paused
                 || state.settings_menu != SettingsMenu::Closed
                 || ui.ctx().any_popup_open();
@@ -418,12 +428,21 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 cui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
 
-                    // LEFT: Frosted Play/Pause circle, Hover-expanding Volume pill, Frosted Time pill
+                    // LEFT: Frosted Play/Pause (or Replay at end) circle, Hover-expanding Volume pill, Frosted Time pill
                     if let Some(player) = &state.player {
-                        let pp_glyph = if status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
-                        if circle_overlay_btn(ui, pp_glyph, if status.paused { "Play (K)" } else { "Pause (K)" }).clicked() {
-                            overlay_interacted = true;
-                            let _ = player.toggle_pause();
+                        if is_ended {
+                            if circle_replay_btn(ui, "Replay").clicked() {
+                                overlay_interacted = true;
+                                state.eof_handled = false;
+                                let _ = player.seek_abs(0.0);
+                                let _ = player.set_paused(false);
+                            }
+                        } else {
+                            let pp_glyph = if status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
+                            if circle_overlay_btn(ui, pp_glyph, if status.paused { "Play (K)" } else { "Pause (K)" }).clicked() {
+                                overlay_interacted = true;
+                                let _ = player.toggle_pause();
+                            }
                         }
 
                         // Volume: compact 38x38 frosted circle at rest; smoothly expands to white slider on hover!
@@ -1842,7 +1861,14 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
             }
 
             let mut overlay_interacted = false;
-            let show_controls = ui.rect_contains_pointer(rect) || state.status.paused || state.settings_menu != SettingsMenu::Closed;
+            let is_live_fs = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
+            let is_ended_fs = !is_live_fs
+                && state.status.duration > 1.0
+                && (state.status.eof || state.status.position >= state.status.duration - 0.5);
+            if is_ended_fs && paint_end_screen_overlay(ui, rect, state, &mut nav) {
+                overlay_interacted = true;
+            }
+            let show_controls = is_ended_fs || ui.rect_contains_pointer(rect) || state.status.paused || state.settings_menu != SettingsMenu::Closed;
             if show_controls {
                 let status = state.status.clone();
                 let dur = status.duration.max(1.0);
@@ -1922,10 +1948,19 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 cui.horizontal_centered(|ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     if let Some(player) = &state.player {
-                        let pp = if status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
-                        if circle_overlay_btn(ui, pp, if status.paused { "Play (K)" } else { "Pause (K)" }).clicked() {
-                            overlay_interacted = true;
-                            let _ = player.toggle_pause();
+                        if is_ended_fs {
+                            if circle_replay_btn(ui, "Replay").clicked() {
+                                overlay_interacted = true;
+                                state.eof_handled = false;
+                                let _ = player.seek_abs(0.0);
+                                let _ = player.set_paused(false);
+                            }
+                        } else {
+                            let pp = if status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
+                            if circle_overlay_btn(ui, pp, if status.paused { "Play (K)" } else { "Pause (K)" }).clicked() {
+                                overlay_interacted = true;
+                                let _ = player.toggle_pause();
+                            }
                         }
                         let vol_g = if status.muted || status.volume <= 0.1 { crate::theme::icon::VOLUME_X } else { crate::theme::icon::VOLUME_2 };
                         if circle_overlay_btn(ui, vol_g, "Mute (M)").clicked() {
@@ -2334,4 +2369,135 @@ pub(super) fn show_watch_settings_panel(ui: &mut Ui, vid_rect: Rect, state: &mut
         });
 
     ui.ctx().pointer_latest_pos().is_some_and(|p| area_resp.response.rect.contains(p))
+}
+
+/// Frosted circular Replay button (`↺` with centered play triangle) matching YouTube's end-of-video control.
+fn circle_replay_btn(ui: &mut Ui, tip: &str) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
+    let bg = if resp.hovered() { Color32::from_black_alpha(185) } else { Color32::from_black_alpha(140) };
+    ui.painter().circle_filled(r.center(), 19.0, bg);
+    let c = r.center();
+    let rad = 7.5;
+    let stroke = egui::Stroke::new(1.8, Color32::WHITE);
+    let mut pts = Vec::with_capacity(28);
+    for i in 0..=26 {
+        let frac = i as f32 / 26.0;
+        let ang = -std::f32::consts::FRAC_PI_2 - 0.55 - frac * (std::f32::consts::TAU - 1.15);
+        pts.push(pos2(c.x + ang.cos() * rad, c.y + ang.sin() * rad));
+    }
+    ui.painter().add(egui::Shape::line(pts, stroke));
+    let tip_p = pos2(c.x + (-std::f32::consts::FRAC_PI_2 - 0.55).cos() * rad, c.y + (-std::f32::consts::FRAC_PI_2 - 0.55).sin() * rad);
+    ui.painter().line_segment([tip_p, tip_p + vec2(0.0, -4.2)], stroke);
+    ui.painter().line_segment([tip_p, tip_p + vec2(4.2, 0.4)], stroke);
+    ui.painter().add(egui::Shape::convex_polygon(
+        vec![c + vec2(-2.0, -3.0), c + vec2(-2.0, 3.0), c + vec2(3.2, 0.0)],
+        Color32::WHITE,
+        egui::Stroke::NONE,
+    ));
+    resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// YouTube-style end-screen overlay showing up to 3 recommended videos in a centered row
+/// over a dark scrim once playback reaches the end of the video.
+fn paint_end_screen_overlay(ui: &mut Ui, rect: Rect, state: &YoutubeState, nav: &mut YtNav) -> bool {
+    let Some(watch) = state.watch.as_ref() else { return false };
+    let cards: Vec<&VideoCard> = watch
+        .up_next
+        .iter()
+        .filter(|v| !state.hidden_videos.contains(&v.video_id) && !state.hidden_channels.contains(&v.channel_name))
+        .take(3)
+        .collect();
+    if cards.is_empty() {
+        return false;
+    }
+
+    ui.painter().rect_filled(rect, CornerRadius::same(12), Color32::from_black_alpha(210));
+
+    let pad_x = 22.0;
+    let gap = 14.0;
+    let cols = cards.len();
+    let usable_w = (rect.width() - pad_x * 2.0 - gap * (cols.saturating_sub(1) as f32)).max(120.0);
+    let card_w = (usable_w / cols as f32).clamp(130.0, 260.0);
+    let thumb_h = (card_w * 9.0 / 16.0).floor();
+    let card_h = thumb_h + 72.0;
+    let total_w = card_w * cols as f32 + gap * (cols.saturating_sub(1) as f32);
+    let start_x = rect.center().x - total_w * 0.5;
+    let avail_top = rect.top() + 18.0;
+    let avail_bot = (rect.bottom() - 72.0).max(avail_top + card_h);
+    let start_y = ((avail_top + avail_bot - card_h) * 0.5).max(avail_top);
+
+    let mut interacted = false;
+    for (idx, v) in cards.iter().enumerate() {
+        let x = start_x + idx as f32 * (card_w + gap);
+        let card_r = Rect::from_min_size(pos2(x, start_y), vec2(card_w, card_h));
+        let card_resp = ui
+            .interact(card_r, egui::Id::unique(("yt-endscreen-card", idx, &v.video_id)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+
+        if card_resp.hovered() {
+            ui.painter().rect_filled(card_r.expand(5.0), CornerRadius::same(10), Color32::from_white_alpha(20));
+        }
+
+        let thumb_r = Rect::from_min_size(card_r.min, vec2(card_w, thumb_h));
+        paint_cover_image(ui, &v.thumbnail, thumb_r, 8.0);
+        if card_resp.hovered() {
+            ui.painter().rect_stroke(thumb_r, CornerRadius::same(8), egui::Stroke::new(1.5, Color32::from_white_alpha(180)), egui::StrokeKind::Inside);
+        }
+
+        if !v.duration_text.is_empty() {
+            let g = ui.painter().layout_no_wrap(v.duration_text.clone(), egui::FontId::proportional(11.0), Color32::WHITE);
+            let badge_sz = g.size() + vec2(8.0, 4.0);
+            let badge_r = Rect::from_min_size(pos2(thumb_r.right() - badge_sz.x - 6.0, thumb_r.bottom() - badge_sz.y - 6.0), badge_sz);
+            ui.painter().rect_filled(badge_r, CornerRadius::same(4), Color32::from_black_alpha(205));
+            ui.painter().galley(badge_r.min + vec2(4.0, 2.0), g, Color32::WHITE);
+        }
+
+        let text_r = Rect::from_min_max(pos2(card_r.left(), thumb_r.bottom() + 7.0), card_r.max);
+        let mut tui = ui.new_child(egui::UiBuilder::new().max_rect(text_r));
+        tui.set_clip_rect(text_r);
+        tui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let title_str = if v.title.chars().count() > 48 {
+                format!("{}…", v.title.chars().take(47).collect::<String>())
+            } else {
+                v.title.clone()
+            };
+            ui.add(
+                egui::Label::new(RichText::new(title_str).strong().size(12.5).color(Color32::WHITE))
+                    .wrap()
+                    .selectable(false),
+            );
+            if !v.channel_name.is_empty() {
+                ui.add(
+                    egui::Label::new(RichText::new(&v.channel_name).size(11.5).color(Color32::from_gray(180)))
+                        .truncate()
+                        .selectable(false),
+                );
+            }
+            let meta = match (v.views_text.is_empty(), v.published_text.is_empty()) {
+                (false, false) => format!("{} • {}", v.views_text, v.published_text),
+                (false, true) => v.views_text.clone(),
+                (true, false) => v.published_text.clone(),
+                (true, true) => String::new(),
+            };
+            if !meta.is_empty() {
+                ui.add(
+                    egui::Label::new(RichText::new(meta).size(11.0).color(Color32::from_gray(155)))
+                        .truncate()
+                        .selectable(false),
+                );
+            }
+        });
+
+        if card_resp.clicked() {
+            *nav = YtNav::Watch(v.video_id.clone());
+            interacted = true;
+        }
+    }
+
+    let scrim_area = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 68.0));
+    if ui.rect_contains_pointer(scrim_area) && ui.input(|i| i.pointer.primary_clicked()) {
+        interacted = true;
+    }
+    interacted
 }
