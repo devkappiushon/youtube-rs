@@ -104,6 +104,9 @@ pub struct YtSettings {
     pub info_cards: bool,
     pub video_previews: bool,
     pub sponsorblock: bool,
+    pub hwdec: bool,
+    pub caption_scale: f32,
+    pub caption_bg_opacity: f32,
     // Downloads
     pub download_quality: DownloadQuality,
     // Privacy
@@ -138,6 +141,9 @@ impl Default for YtSettings {
             info_cards: true,
             video_previews: true,
             sponsorblock: true,
+            hwdec: cfg!(any(target_os = "macos", target_os = "windows")),
+            caption_scale: 1.0,
+            caption_bg_opacity: 0.75,
             download_quality: DownloadQuality::Standard,
             private_subscriptions: false,
             allow_mentions: true,
@@ -694,6 +700,17 @@ fn show_playback_tab(app: &mut App, ui: &mut Ui) -> bool {
                 "Automatically skip sponsored segments in videos",
                 &mut app.yt.settings.sponsorblock,
             );
+            if toggle_setting_row(
+                ui,
+                "Hardware video decoding",
+                "Use GPU acceleration (VideoToolbox / D3D11VA / VA-API) to reduce CPU & battery usage",
+                &mut app.yt.settings.hwdec,
+            ) {
+                dirty = true;
+                if let Some(p) = &app.yt.player {
+                    let _ = p.set_hwdec(app.yt.settings.hwdec);
+                }
+            }
         });
     });
 

@@ -260,6 +260,19 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
             }
 
+            // Audio-only mode visual cover (when user disabled video rendering for podcasts/battery)
+            if state.audio_only {
+                if let Some(vid) = &state.active_video_id {
+                    let thumb = format!("https://i.ytimg.com/vi/{vid}/hqdefault.jpg");
+                    paint_cover_image(ui, &thumb, rect, 12.0);
+                }
+                ui.painter().rect_filled(rect, CornerRadius::same(12), Color32::from_black_alpha(175));
+                let badge = ui.painter().layout_no_wrap("🎧  Audio-only mode".into(), egui::FontId::proportional(16.0), Color32::WHITE);
+                let br = Rect::from_center_size(rect.center(), badge.size() + vec2(32.0, 18.0));
+                ui.painter().rect_filled(br, CornerRadius::same(20), Color32::from_black_alpha(190));
+                ui.painter().galley(br.min + vec2(16.0, 9.0), badge, Color32::WHITE);
+            }
+
             // Stats for Nerds overlay (toggled from ⚙ Settings menu)
             if state.stats_for_nerds {
                 let srect = Rect::from_min_size(rect.min + vec2(12.0, 12.0), vec2(310.0, 146.0));
@@ -1292,46 +1305,114 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             ui.add_space(10.0);
         }
 
-        // Playlist queue card (when playing from Liked videos / Watch later / Playlist)
-        if state.queue.len() > 1 {
-            egui::Frame::group(ui.style()).corner_radius(CornerRadius::same(10)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let qtitle = state.queue_title.as_deref().unwrap_or("Queue");
-                    ui.strong(format!("{qtitle} ({}/{})", state.queue_idx + 1, state.queue.len()));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.small_button("Clear").clicked() {
-                            state.queue.clear();
-                            state.queue_idx = 0;
-                            state.queue_title = None;
-                        }
-                    });
-                });
-                ui.add_space(4.0);
-                egui::ScrollArea::vertical().id_salt("yt-watch-queue").max_height(240.0).show(ui, |ui| {
-                    let q_clone = state.queue.clone();
-                    for (idx, card) in q_clone.iter().enumerate() {
-                        let active = idx == state.queue_idx;
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(if active { "▶" } else { "" }).small().color(Color32::from_rgb(255, 60, 60)));
-                            let (trect, tresp) = ui.allocate_exact_size(vec2(96.0, 54.0), Sense::click());
-                            paint_cover_image(ui, &card.thumbnail, trect, 5.0);
-                            if tresp.clicked() {
-                                state.queue_idx = idx;
-                                *nav = YtNav::Watch(card.video_id.clone());
+        // Interactive Watch Queue card (visible whenever >= 1 video is queued)
+        if !state.queue.is_empty() {
+            egui::Frame::new()
+                .fill(Color32::from_white_alpha(12))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(20)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let qtitle = state.queue_title.as_deref().unwrap_or("Queue");
+                        let cur_n = (state.queue_idx + 1).min(state.queue.len());
+                        ui.strong(format!("{qtitle} ({cur_n}/{})", state.queue.len()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            if ui.small_button("Clear").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                state.queue.clear();
+                                state.queue_idx = 0;
+                                state.queue_title = None;
                             }
-                            ui.vertical(|ui| {
-                                let lbl = if active { RichText::new(&card.title).strong().color(Color32::WHITE) } else { RichText::new(&card.title).small() };
-                                if ui.add(egui::Label::new(lbl).truncate().sense(Sense::click())).clicked() {
+                            let loop_lbl = if state.queue_loop {
+                                RichText::new("🔁").color(Color32::from_rgb(62, 166, 255))
+                            } else {
+                                RichText::new("🔁").color(Color32::from_gray(175))
+                            };
+                            if ui.small_button(loop_lbl).on_hover_text(if state.queue_loop { "Loop queue: On" } else { "Loop queue: Off" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                state.queue_loop = !state.queue_loop;
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    let mut move_up: Option<usize> = None;
+                    let mut move_down: Option<usize> = None;
+                    let mut remove_idx: Option<usize> = None;
+                    let q_len = state.queue.len();
+                    egui::ScrollArea::vertical().id_salt("yt-watch-queue").max_height(240.0).show(ui, |ui| {
+                        let q_clone = state.queue.clone();
+                        for (idx, card) in q_clone.iter().enumerate() {
+                            let active = idx == state.queue_idx;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(RichText::new(if active { "▶" } else { "•" }).small().color(if active { Color32::from_rgb(255, 60, 60) } else { Color32::from_gray(120) }));
+                                let (trect, tresp) = ui.allocate_exact_size(vec2(82.0, 46.0), Sense::click());
+                                paint_cover_image(ui, &card.thumbnail, trect, 5.0);
+                                if tresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                     state.queue_idx = idx;
                                     *nav = YtNav::Watch(card.video_id.clone());
                                 }
-                                ui.label(RichText::new(&card.channel_name).small().weak());
+                                let info_w = (ui.available_width() - 68.0).max(60.0);
+                                ui.allocate_ui(vec2(info_w, 46.0), |ui| {
+                                    ui.set_min_width(info_w);
+                                    ui.set_max_width(info_w);
+                                    ui.vertical(|ui| {
+                                        let lbl = if active { RichText::new(&card.title).strong().size(12.2).color(Color32::WHITE) } else { RichText::new(&card.title).size(12.2).color(Color32::from_gray(225)) };
+                                        if ui.add(egui::Label::new(lbl).truncate().sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                            state.queue_idx = idx;
+                                            *nav = YtNav::Watch(card.video_id.clone());
+                                        }
+                                        ui.add(egui::Label::new(RichText::new(&card.channel_name).size(11.0).color(Color32::from_gray(155))).truncate());
+                                    });
+                                });
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 2.0;
+                                    if ui.add(egui::Button::new(RichText::new("✕").size(11.0).color(Color32::from_gray(180))).frame(false)).on_hover_text("Remove").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        remove_idx = Some(idx);
+                                    }
+                                    if idx + 1 < q_len && ui.add(egui::Button::new(RichText::new("↓").size(11.0).color(Color32::from_gray(180))).frame(false)).on_hover_text("Move down").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        move_down = Some(idx);
+                                    }
+                                    if idx > 0 && ui.add(egui::Button::new(RichText::new("↑").size(11.0).color(Color32::from_gray(180))).frame(false)).on_hover_text("Move up").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        move_up = Some(idx);
+                                    }
+                                });
                             });
-                        });
-                        ui.add_space(4.0);
+                            ui.add_space(4.0);
+                        }
+                    });
+                    if let Some(i) = move_up
+                        && i > 0
+                    {
+                        state.queue.swap(i, i - 1);
+                        if state.queue_idx == i {
+                            state.queue_idx = i - 1;
+                        } else if state.queue_idx == i - 1 {
+                            state.queue_idx = i;
+                        }
+                    }
+                    if let Some(i) = move_down
+                        && i + 1 < state.queue.len()
+                    {
+                        state.queue.swap(i, i + 1);
+                        if state.queue_idx == i {
+                            state.queue_idx = i + 1;
+                        } else if state.queue_idx == i + 1 {
+                            state.queue_idx = i;
+                        }
+                    }
+                    if let Some(i) = remove_idx
+                        && i < state.queue.len()
+                    {
+                        state.queue.remove(i);
+                        if state.queue.is_empty() {
+                            state.queue_idx = 0;
+                            state.queue_title = None;
+                        } else if state.queue_idx >= state.queue.len() {
+                            state.queue_idx = state.queue.len() - 1;
+                        }
                     }
                 });
-            });
             ui.add_space(10.0);
         }
 
@@ -2024,6 +2105,13 @@ pub(super) fn show_watch_settings_panel(ui: &mut Ui, vid_rect: Rect, state: &mut
                 if toggle_row(ui, "☼", "Ambient mode", state.ambient_mode) {
                     state.ambient_mode = !state.ambient_mode;
                 }
+                if toggle_row(ui, "🎧", "Audio-only mode", state.audio_only) {
+                    state.audio_only = !state.audio_only;
+                    if let Some(p) = &state.player {
+                        let _ = p.set_video_enabled(!state.audio_only);
+                    }
+                    state.show_osd(if state.audio_only { "Audio-only mode" } else { "Video restored" }, now);
+                }
                 let cc_val = state
                     .active_caption_idx
                     .and_then(|idx| state.plan.as_ref()?.captions.get(idx))
@@ -2087,11 +2175,50 @@ pub(super) fn show_watch_settings_panel(ui: &mut Ui, vid_rect: Rect, state: &mut
                             state.active_caption_idx = Some(i);
                             if let Some(p) = &state.player {
                                 let _ = p.add_subtitle(&c.url, &c.name, &c.lang_code);
+                                let _ = p.set_caption_style(state.settings.caption_scale as f64, state.settings.caption_bg_opacity);
                             }
                             state.settings_menu = SettingsMenu::Closed;
                         }
                     }
                 }
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(4.0);
+                ui.label(RichText::new("Text size").size(11.5).color(Color32::from_gray(165)));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+                    for (sc, lbl) in [(0.75_f32, "75%"), (1.0, "100%"), (1.25, "125%"), (1.5, "150%")] {
+                        let sel = (state.settings.caption_scale - sc).abs() < 0.05;
+                        let btn = egui::Button::new(RichText::new(lbl).size(11.5).color(if sel { Color32::BLACK } else { Color32::WHITE }))
+                            .fill(if sel { Color32::WHITE } else { Color32::from_white_alpha(22) })
+                            .corner_radius(CornerRadius::same(10));
+                        if ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            state.settings.caption_scale = sc;
+                            state.settings.save();
+                            if let Some(p) = &state.player {
+                                let _ = p.set_caption_style(sc as f64, state.settings.caption_bg_opacity);
+                            }
+                        }
+                    }
+                });
+                ui.add_space(4.0);
+                ui.label(RichText::new("Background").size(11.5).color(Color32::from_gray(165)));
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+                    for (op, lbl) in [(0.0_f32, "None"), (0.5, "50%"), (0.75, "75%"), (1.0, "100%")] {
+                        let sel = (state.settings.caption_bg_opacity - op).abs() < 0.05;
+                        let btn = egui::Button::new(RichText::new(lbl).size(11.5).color(if sel { Color32::BLACK } else { Color32::WHITE }))
+                            .fill(if sel { Color32::WHITE } else { Color32::from_white_alpha(22) })
+                            .corner_radius(CornerRadius::same(10));
+                        if ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            state.settings.caption_bg_opacity = op;
+                            state.settings.save();
+                            if let Some(p) = &state.player {
+                                let _ = p.set_caption_style(state.settings.caption_scale as f64, op);
+                            }
+                        }
+                    }
+                });
             });
         }
         SettingsMenu::SleepTimer => {

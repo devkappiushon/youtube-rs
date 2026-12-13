@@ -161,6 +161,8 @@ pub struct YoutubeState {
     pub queue: Vec<VideoCard>,
     pub queue_idx: usize,
     pub queue_title: Option<String>,
+    pub queue_loop: bool,
+    pub audio_only: bool,
     pub autoplay: bool,
     pub eof_handled: bool,
     pub pending_watch: Option<String>,
@@ -252,8 +254,13 @@ pub enum HistoryFilter {
 
 impl Default for YoutubeState {
     fn default() -> Self {
+        let settings = crate::ui::yt_settings::YtSettings::load();
         let player = match VideoPlayer::new() {
-            Ok(p) => Some(p),
+            Ok(p) => {
+                let _ = p.set_hwdec(settings.hwdec);
+                let _ = p.set_caption_style(settings.caption_scale as f64, settings.caption_bg_opacity);
+                Some(p)
+            }
             Err(e) => {
                 log::error!("libmpv init failed: {e:#}");
                 None
@@ -347,13 +354,15 @@ impl Default for YoutubeState {
             queue: Vec::new(),
             queue_idx: 0,
             queue_title: None,
+            queue_loop: false,
+            audio_only: false,
             autoplay: false,
             eof_handled: false,
             pending_watch: None,
             pending_report_watch: None,
             last_reported_pos: -100.0,
             incognito: false,
-            settings: crate::ui::yt_settings::YtSettings::load(),
+            settings,
             settings_tab: crate::ui::yt_settings::YtSettingsTab::Account,
             shorts_limit_modal: false,
             shorts_limit_draft: 60,
@@ -681,6 +690,10 @@ impl YoutubeState {
         if self.queue_idx + 1 < self.queue.len() {
             self.queue_idx += 1;
             return Some(self.queue[self.queue_idx].video_id.clone());
+        }
+        if self.queue_loop && !self.queue.is_empty() {
+            self.queue_idx = 0;
+            return Some(self.queue[0].video_id.clone());
         }
         if self.autoplay
             && let Some(w) = &self.watch

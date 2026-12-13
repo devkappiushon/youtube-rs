@@ -558,6 +558,36 @@ impl VideoPlayer {
         Self::set_str(inner.handle, "hls-bitrate", val)
     }
 
+    /// Toggle video rendering (`true` = normal video, `false` = audio-only mode for podcasts/battery).
+    pub fn set_video_enabled(&self, on: bool) -> anyhow::Result<()> {
+        let inner = self.inner.lock().unwrap();
+        Self::set_str(inner.handle, "vid", if on { "auto" } else { "no" })
+    }
+
+    /// Switch hardware video decoding mode live (`"auto-copy"` / `"no"` / platform default).
+    pub fn set_hwdec(&self, on: bool) -> anyhow::Result<()> {
+        let inner = self.inner.lock().unwrap();
+        let mode = if on {
+            #[cfg(target_os = "macos")]
+            { "videotoolbox-copy" }
+            #[cfg(target_os = "windows")]
+            { "d3d11va-copy" }
+            #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+            { "auto-copy" }
+        } else {
+            "no"
+        };
+        Self::set_str(inner.handle, "hwdec", mode)
+    }
+
+    /// Update live subtitle text scale (`0.75`..`1.5`) and background box opacity (`0.0`..`1.0`).
+    pub fn set_caption_style(&self, scale: f64, bg_opacity: f32) -> anyhow::Result<()> {
+        let inner = self.inner.lock().unwrap();
+        Self::set_double(inner.handle, "sub-scale", scale.clamp(0.5, 2.0))?;
+        let alpha = bg_opacity.clamp(0.0, 1.0);
+        Self::set_str(inner.handle, "sub-back-color", &format!("0.0/0.0/0.0/{alpha:.2}"))
+    }
+
     /// Step forward one frame (pauses if playing, just like YouTube's `.` key).
     pub fn frame_step(&self) -> anyhow::Result<()> {
         let inner = self.inner.lock().unwrap();
