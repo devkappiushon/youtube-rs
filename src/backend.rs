@@ -1871,51 +1871,63 @@ impl Backend {
             anyhow::bail!("Cancelled");
         }
 
-        // 3. Mux video + audio via ffmpeg into a playable `.mp4` (or `.mkv` fallback)
+        // 3. Mux video + audio via ffmpeg (system PATH or managed static binary) into `.mp4`/`.mkv`
         let mut final_path = dir.join(format!("{name}.mp4"));
         if has_audio {
-            send_prog(downloaded, combined_total.or(Some(downloaded)), 0, "Muxing audio & video...", false, None);
-            let vp = video_part.clone();
-            let ap = audio_part.clone();
-            let op = out_part.clone();
-            let mkv_part = dir.join(format!("{name}.mkv.part"));
-            let mkv_final = dir.join(format!("{name}.mkv"));
-            let mux_res = tokio::task::spawn_blocking(move || -> anyhow::Result<std::path::PathBuf> {
-                let run_ff = |args: &[&std::ffi::OsStr]| -> bool {
-                    let mut cmd = std::process::Command::new("ffmpeg");
-                    #[cfg(windows)]
-                    {
-                        use std::os::windows::process::CommandExt;
-                        cmd.creation_flags(0x0800_0000);
+            send_prog(downloaded, combined_total.or(Some(downloaded)), 0, "Preparing muxer (ffmpeg)...", false, None);
+            let ffmpeg_bin = match crate::ffmpeg::ensure(&self.http(), &self.data_dir).await {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    log::warn!("ffmpeg unavailable ({e:#}); saving video stream without muxing");
+                    None
+                }
+            };
+            let mux_res = if let Some(ff) = ffmpeg_bin {
+                send_prog(downloaded, combined_total.or(Some(downloaded)), 0, "Muxing audio & video...", false, None);
+                let vp = video_part.clone();
+                let ap = audio_part.clone();
+                let op = out_part.clone();
+                let mkv_part = dir.join(format!("{name}.mkv.part"));
+                tokio::task::spawn_blocking(move || -> anyhow::Result<std::path::PathBuf> {
+                    let run_ff = |args: &[&std::ffi::OsStr]| -> bool {
+                        let mut cmd = std::process::Command::new(&ff);
+                        #[cfg(windows)]
+                        {
+                            use std::os::windows::process::CommandExt;
+                            cmd.creation_flags(0x0800_0000);
+                        }
+                        cmd.args(args)
+                            .stdout(std::process::Stdio::null())
+                            .stderr(std::process::Stdio::null())
+                            .status()
+                            .is_ok_and(|s| s.success())
+                    };
+                    // Try fast stream-copy into MP4 first, then AAC audio transcode into MP4, then MKV copy.
+                    let y = std::ffi::OsStr::new("-y");
+                    let i_flag = std::ffi::OsStr::new("-i");
+                    let c_flag = std::ffi::OsStr::new("-c");
+                    let copy = std::ffi::OsStr::new("copy");
+                    let movflags = std::ffi::OsStr::new("-movflags");
+                    let faststart = std::ffi::OsStr::new("+faststart");
+                    if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), c_flag, copy, movflags, faststart, op.as_os_str()]) {
+                        return Ok(op);
                     }
-                    cmd.args(args)
-                        .stdout(std::process::Stdio::null())
-                        .stderr(std::process::Stdio::null())
-                        .status()
-                        .is_ok_and(|s| s.success())
-                };
-                // Try fast stream-copy into MP4 first, then AAC audio transcode into MP4, then MKV copy.
-                let y = std::ffi::OsStr::new("-y");
-                let i_flag = std::ffi::OsStr::new("-i");
-                let c_flag = std::ffi::OsStr::new("-c");
-                let copy = std::ffi::OsStr::new("copy");
-                let movflags = std::ffi::OsStr::new("-movflags");
-                let faststart = std::ffi::OsStr::new("+faststart");
-                if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), c_flag, copy, movflags, faststart, op.as_os_str()]) {
-                    return Ok(op);
-                }
-                let cv = std::ffi::OsStr::new("-c:v");
-                let ca = std::ffi::OsStr::new("-c:a");
-                let aac = std::ffi::OsStr::new("aac");
-                if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), cv, copy, ca, aac, movflags, faststart, op.as_os_str()]) {
-                    return Ok(op);
-                }
-                if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), c_flag, copy, mkv_part.as_os_str()]) {
-                    return Ok(mkv_part);
-                }
-                anyhow::bail!("ffmpeg mux failed or ffmpeg not installed")
-            })
-            .await?;
+                    let cv = std::ffi::OsStr::new("-c:v");
+                    let ca = std::ffi::OsStr::new("-c:a");
+                    let aac = std::ffi::OsStr::new("aac");
+                    if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), cv, copy, ca, aac, movflags, faststart, op.as_os_str()]) {
+                        return Ok(op);
+                    }
+                    if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), c_flag, copy, mkv_part.as_os_str()]) {
+                        return Ok(mkv_part);
+                    }
+                    anyhow::bail!("ffmpeg mux failed")
+                })
+                .await?
+            } else {
+                Err(anyhow::anyhow!("ffmpeg unavailable"))
+            };
+            let mkv_final = dir.join(format!("{name}.mkv"));
 
             match mux_res {
                 Ok(produced) => {

@@ -5,6 +5,7 @@
 mod i18n;
 mod appicon;
 mod autostart;
+mod ffmpeg;
 mod fullscreen;
 mod hls;
 mod proxy;
