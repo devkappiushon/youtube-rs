@@ -65,3 +65,28 @@ pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<
     out.sort_by(|a, b| a.start.total_cmp(&b.start));
     Ok(out)
 }
+
+const DEARROW_API: &str = "https://sponsor.ajay.app/api/branding";
+
+/// Look up a community-voted DeArrow clean title for `video_id` using the same
+/// privacy-preserving 4-hex-char SHA-256 prefix protocol as SponsorBlock.
+pub async fn dearrow_title(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Option<String>> {
+    let hash = Sha256::digest(video_id.as_bytes());
+    let url = format!("{DEARROW_API}/{:02x}{:02x}", hash[0], hash[1]);
+    let resp = http.get(&url).send().await?;
+    if resp.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(None);
+    }
+    let map: serde_json::Value = resp.error_for_status()?.json().await?;
+    let Some(titles) = map.get(video_id).and_then(|v| v.get("titles")).and_then(|t| t.as_array()) else {
+        return Ok(None);
+    };
+    let best = titles
+        .iter()
+        .filter(|t| t["votes"].as_i64().unwrap_or(0) >= 0 && !t["original"].as_bool().unwrap_or(false))
+        .max_by_key(|t| t["votes"].as_i64().unwrap_or(0))
+        .and_then(|t| t["title"].as_str())
+        .map(|s| s.replace('>', "").trim().to_owned())
+        .filter(|s| !s.is_empty());
+    Ok(best)
+}

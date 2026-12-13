@@ -155,6 +155,7 @@ pub struct YoutubeState {
     pub active_audio_idx: usize,
     pub active_caption_idx: Option<usize>,
     pub dislikes: Option<u64>,
+    pub dearrow_title: Option<(String, String)>,
     pub share_open: bool,
     pub share_target: Option<(String, bool)>,
     pub share_with_time: bool,
@@ -348,6 +349,7 @@ impl Default for YoutubeState {
             active_audio_idx: 0,
             active_caption_idx: None,
             dislikes: None,
+            dearrow_title: None,
             share_open: false,
             share_target: None,
             share_with_time: false,
@@ -429,6 +431,7 @@ impl YoutubeState {
         self.active_audio_idx = 0;
         self.active_caption_idx = None;
         self.dislikes = None;
+        self.dearrow_title = None;
         self.share_open = false;
         self.share_target = None;
         self.settings_menu = SettingsMenu::Closed;
@@ -446,6 +449,9 @@ impl YoutubeState {
         backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
         backend.request(Req::YtDislikes(video_id.to_owned()));
         backend.request(Req::Segments { video_id: video_id.to_owned() });
+        if self.settings.dearrow {
+            backend.request(Req::YtDeArrow(video_id.to_owned()));
+        }
     }
 
     /// Start playing a playlist queue (optionally shuffled).
@@ -992,6 +998,12 @@ impl YoutubeState {
             Resp::YtDislikes { video_id, dislikes } => {
                 if self.active_video_id.as_deref() == Some(video_id.as_str()) {
                     self.dislikes = Some(*dislikes);
+                }
+                true
+            }
+            Resp::YtDeArrow { video_id, title } => {
+                if self.active_video_id.as_deref() == Some(video_id.as_str()) {
+                    self.dearrow_title = Some((video_id.clone(), title.clone()));
                 }
                 true
             }

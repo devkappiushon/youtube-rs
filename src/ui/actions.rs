@@ -577,6 +577,18 @@ impl App {
     }
 
     fn open_link(&mut self, link: Link, queue: bool) {
+        // In YouTube mode, any pasted/CLI/protocol YouTube video link opens directly in Watch.
+        if !self.music_mode
+            && let Link::Song { id, start, .. } = &link
+        {
+            if let Some(secs) = start
+                && !self.yt.incognito
+            {
+                self.yt.watch_progress.insert(id.clone(), (*secs as f64, (*secs as f64) + 3600.0));
+            }
+            self.go(Page::YouTube(super::YtPage::Watch(id.clone())));
+            return;
+        }
         let known = self.link_preview.take().filter(|(l, _)| *l == link).and_then(|(_, song)| song.ok());
         if crate::link::parse(&self.search_text).is_some() {
             self.reset_search();

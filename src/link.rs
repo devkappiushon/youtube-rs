@@ -28,6 +28,26 @@ fn parse_one(word: &str) -> Option<Link> {
     if let Some(code) = crate::deeplink::parse(word) {
         return Some(Link::Jam(code));
     }
+    if let Some((scheme, rest)) = word.split_once("://")
+        && scheme.eq_ignore_ascii_case("youtube-rs")
+    {
+        let rest = rest.trim_start_matches('/');
+        if rest.starts_with("http://") || rest.starts_with("https://") {
+            return parse_one(rest);
+        }
+        // `youtube-rs://watch?v=ID&t=30` or `youtube-rs://ID`
+        let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
+        let qparam = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
+        let path = path.trim_end_matches('/');
+        let id = if path.eq_ignore_ascii_case("watch") {
+            qparam("v")?
+        } else {
+            path
+        };
+        let list = qparam("list").filter(|l| is_id(l));
+        let start = qparam("t").and_then(seconds);
+        return song(id, list, start);
+    }
     let rest = match word.split_once("://") {
         Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)?,
         None => word,

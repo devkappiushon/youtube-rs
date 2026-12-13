@@ -200,6 +200,7 @@ pub enum Req {
     YtCreatePlaylist { title: String, video_id: String },
     YtReportWatch { video_id: String, position_secs: f64 },
     YtDownload { video_id: String, title: String, max_height: u32 },
+    YtDeArrow(String),
 }
 
 impl Req {
@@ -281,12 +282,13 @@ impl Req {
             Req::YtSaveToPlaylist { .. } | Req::YtCreatePlaylist { .. } => "Save to playlist",
             Req::YtReportWatch { .. } => "Watch history sync",
             Req::YtDownload { .. } => "Download video",
+            Req::YtDeArrow(_) => "DeArrow title",
         }
     }
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } | Req::YtDislikes(_) | Req::YtReportWatch { .. } | Req::YtGuide | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_))
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } | Req::YtDislikes(_) | Req::YtReportWatch { .. } | Req::YtGuide | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) | Req::YtDeArrow(_))
     }
 }
 
@@ -732,6 +734,7 @@ pub enum Resp {
         path: Option<String>,
     },
     YtDownloaded { path: String },
+    YtDeArrow { video_id: String, title: String },
 }
 
 impl Resp {
@@ -2543,6 +2546,13 @@ impl Backend {
                             (self.wake)();
                             return Ok(None);
                         }
+                    }
+                }
+                Req::YtDeArrow(video_id) => {
+                    if let Some(title) = crate::sponsorblock::dearrow_title(&self.http(), &video_id).await? {
+                        Resp::YtDeArrow { video_id, title }
+                    } else {
+                        return Ok(None);
                     }
                 }
                 Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, yt_me).await?)),

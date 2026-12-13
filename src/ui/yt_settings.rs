@@ -104,6 +104,7 @@ pub struct YtSettings {
     pub info_cards: bool,
     pub video_previews: bool,
     pub sponsorblock: bool,
+    pub dearrow: bool,
     pub hwdec: bool,
     pub caption_scale: f32,
     pub caption_bg_opacity: f32,
@@ -141,6 +142,7 @@ impl Default for YtSettings {
             info_cards: true,
             video_previews: true,
             sponsorblock: true,
+            dearrow: false,
             hwdec: cfg!(any(target_os = "macos", target_os = "windows")),
             caption_scale: 1.0,
             caption_bg_opacity: 0.75,
@@ -699,6 +701,12 @@ fn show_playback_tab(app: &mut App, ui: &mut Ui) -> bool {
                 "SponsorBlock auto-skip",
                 "Automatically skip sponsored segments in videos",
                 &mut app.yt.settings.sponsorblock,
+            );
+            dirty |= toggle_setting_row(
+                ui,
+                "DeArrow clean titles",
+                "Replace clickbait video titles with community-sourced accurate titles on Watch",
+                &mut app.yt.settings.dearrow,
             );
             if toggle_setting_row(
                 ui,

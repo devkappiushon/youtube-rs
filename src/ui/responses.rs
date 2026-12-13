@@ -925,7 +925,8 @@ impl App {
             | Resp::YtNotifications(_)
             | Resp::YtLiveChat(_)
             | Resp::YtDownloadProgress { .. }
-            | Resp::YtDownloaded { .. } => {}
+            | Resp::YtDownloaded { .. }
+            | Resp::YtDeArrow { .. } => {}
         }
     }
 

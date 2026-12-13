@@ -644,7 +644,22 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
 
         // Video title + YouTube-style Action Bar (monochrome white vector icons, no yellow emojis!)
         if let Some(w) = state.watch.clone() {
-            ui.label(RichText::new(&w.title).size(19.0).strong().color(Color32::WHITE));
+            if let Some((_, clean_title)) = state.dearrow_title.as_ref().filter(|(vid, _)| vid == &w.video_id && state.settings.dearrow) {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(clean_title).size(19.0).strong().color(Color32::WHITE))
+                        .on_hover_text(format!("Original title: {}", w.title));
+                    egui::Frame::new()
+                        .fill(Color32::from_rgba_unmultiplied(62, 166, 255, 36))
+                        .corner_radius(CornerRadius::same(6))
+                        .inner_margin(egui::Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("DeArrow").size(10.5).strong().color(Color32::from_rgb(110, 190, 255)))
+                                .on_hover_text(format!("Original title: {}", w.title));
+                        });
+                });
+            } else {
+                ui.label(RichText::new(&w.title).size(19.0).strong().color(Color32::WHITE));
+            }
             ui.add_space(10.0);
             let narrow_actions = ui.available_width() < 560.0;
             let draw_like_dislike = |ui: &mut Ui, state: &mut YoutubeState, w: &WatchData| {
