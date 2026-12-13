@@ -1,0 +1,273 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>youtube-rs: a native YouTube client for desktop</title>
+  <meta name="description" content="youtube-rs is a fast, native Rust desktop client for YouTube and YouTube Music on Windows, macOS and Linux — 4K60 libmpv playback, offline downloads, draggable PiP and zero ads.">
+  <meta name="theme-color" content="#0B0A1A">
+  <link rel="icon" href="/icon.png" type="image/png">
+  <meta property="og:title" content="youtube-rs">
+  <meta property="og:description" content="A native Rust YouTube client for Windows, macOS and Linux. Watch without the browser tax.">
+  <meta property="og:type" content="website">
+  <link rel="preload" href="/fonts/inter_semibold.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/shots/watch-page.jpg" as="image">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body class="home">
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="bar">
+    <a class="brand" href="/" aria-label="youtube-rs home">
+      <img src="/icon.png" alt="" width="32" height="32">
+      <span>youtube-rs</span>
+    </a>
+    <nav class="pill-nav" aria-label="Sections">
+      <a href="#features">Features</a>
+      <a href="#platforms">Platforms</a>
+      <a href="#faq">Questions</a>
+      <a class="pill-cta" href="#download">Download</a>
+    </nav>
+  </header>
+
+  <main id="main">
+    <!-- Hero: dusk sky over hills, desktop app window rising over the horizon. -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="sky" aria-hidden="true">
+        <div class="sun"></div>
+        <svg class="hills" viewBox="0 0 1440 420" preserveAspectRatio="none" focusable="false">
+          <path class="h1" d="M0 250 C 160 190, 300 170, 430 210 S 700 150, 860 190 S 1150 120, 1300 170 L 1440 160 V420 H0Z"/>
+          <path class="h2" d="M0 300 C 200 250, 340 270, 520 240 S 820 290, 1000 250 S 1300 230, 1440 270 V420 H0Z"/>
+          <path class="h3" d="M0 350 C 240 320, 420 340, 640 320 S 1040 350, 1240 330 L 1440 340 V420 H0Z"/>
+        </svg>
+        <div class="mist"></div>
+        <div class="dots"></div>
+      </div>
+
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="tag">Native</span> Rust + libmpv · No ads<span class="long"> · No Electron</span></p>
+        <h1 id="hero-title">
+          <span class="sung">Watch without</span>
+          <span class="dim">the browser tax.</span>
+        </h1>
+        <p class="lede">A fast, native YouTube client for Windows, macOS and Linux — with 4K60 libmpv playback,
+          Shorts, Live Chat, offline muxed downloads, draggable PiP, and YouTube Music one click away.</p>
+        <div class="actions">
+          <a class="cta" id="primary-dl" href="#download"><span id="primary-dl-label">Download for Desktop</span><span class="cta-arrow" aria-hidden="true">↓</span></a>
+          <span class="file"><span id="file">Windows, macOS &amp; Linux · v0.5.0-beta.1</span>
+            <a id="notes" href="#new" hidden>What's new</a></span>
+        </div>
+        <p class="now"><span class="dot" aria-hidden="true"></span><span>Windows x64 · macOS Apple Silicon · Linux x86_64</span></p>
+      </div>
+
+      <ul class="works-with" aria-label="Built with">
+        <li>YouTube</li><li>YouTube Music</li><li>SponsorBlock</li><li>Return YouTube Dislike</li><li>libmpv</li><li>yt-dlp fallback</li>
+      </ul>
+
+      <div class="desktop-showcase">
+        <figure class="win back"><img src="/shots/home-hover.jpg" alt="youtube-rs Home feed with inline hover previews and Shorts"></figure>
+        <figure class="win front"><img src="/shots/watch-page.jpg" alt="youtube-rs Watch page with libmpv playback, chapters, and Up Next"></figure>
+      </div>
+    </section>
+
+    <!-- Statement: memory & native performance comparison. -->
+    <section class="statement" aria-labelledby="perf-title">
+      <h2 id="perf-title">Built in Rust.<br><span class="dim">Light on your laptop.</span></h2>
+      <p class="sub">No bundled Chromium, no background tabs eating gigabytes. Just an egui interface
+        over a native libmpv engine with bounded thumbnail caches and viewport culling.</p>
+      <div class="bench" aria-label="Memory comparison">
+        <div class="bench-row">
+          <div class="bench-head"><strong>youtube-rs</strong><span class="mono">~110 MB RAM</span></div>
+          <div class="bar-track"><i class="bar-fill fast" style="width: 14%"></i></div>
+        </div>
+        <div class="bench-row">
+          <div class="bench-head"><span>Browser tab (Chrome / Edge + YouTube)</span><span class="mono dim-txt">~850 MB – 1.4 GB</span></div>
+          <div class="bar-track"><i class="bar-fill slow" style="width: 92%"></i></div>
+        </div>
+        <p class="bench-note">Measured during 1080p60 playback in release mode. Hardware-accelerated copy-back decoding on macOS and Windows.</p>
+      </div>
+    </section>
+
+    <!-- Stats strip -->
+    <section class="stats" aria-label="youtube-rs in numbers">
+      <div><b>0<small>&nbsp;ads</small></b><span>SponsorBlock built in</span></div>
+      <div><b>4K<small>60</small></b><span>AV1, VP9 &amp; H.264 via libmpv</span></div>
+      <div><b>3<small>&nbsp;OSes</small></b><span>Windows, macOS &amp; Linux</span></div>
+      <div><b>1<small>&nbsp;click</small></b><span>Switch to YouTube Music</span></div>
+    </section>
+
+    <!-- Feature cards -->
+    <section class="features" id="features" aria-labelledby="features-title">
+      <div class="features-head">
+        <h2 id="features-title">Everything YouTube does,<br><span class="dim">without the clutter.</span></h2>
+        <p>Home, Subscriptions, Shorts, History, Playlists, Search, Live Chat and Comments — synced
+          with your Google account when signed in, or completely private in Incognito.</p>
+      </div>
+
+      <div class="cards">
+        <article class="card">
+          <div class="art art-a"><div class="mini-win"><img src="/shots/watch-page.jpg" alt="" loading="lazy"></div></div>
+          <h3>Real desktop Watch &amp; Live Chat</h3>
+          <p>Chapters, interactive comments with replies, Live Chat, theater mode, fullscreen, and real YouTube shortcuts.</p>
+        </article>
+
+        <article class="card">
+          <div class="art art-b">
+            <div class="mock offline">
+              <p class="mock-title">Downloads <span>Muxed MP4</span></p>
+              <p class="row"><i class="meter done"></i>Completed · 48.2 MB</p>
+              <p class="row"><i class="meter go"></i>Downloading 1080p · 6.4 MB/s</p>
+            </div>
+          </div>
+          <h3>Offline videos with full audio</h3>
+          <p>Downloads video + audio muxed into playable MP4s, with live speed, ETA, cancel/retry, and in-app offline playback.</p>
+        </article>
+
+        <article class="card">
+          <div class="art art-c">
+            <div class="mock pip-mock">
+              <div class="pip-screen">
+                <span class="pip-badge">⤢</span>
+                <span class="pip-play">▶</span>
+                <i class="pip-bar"></i>
+              </div>
+              <p class="pip-meta"><b>Draggable PiP</b><span>Move anywhere across the app</span></p>
+            </div>
+          </div>
+          <h3>Draggable PiP &amp; Miniplayer</h3>
+          <p>Pop out with one click or scroll past the player. Drag the floating video anywhere while browsing Home or Search.</p>
+        </article>
+
+        <article class="card">
+          <div class="art art-a">
+            <div class="mock quality-mock">
+              <div class="q-pill active"><span>Auto (1080p)</span><small>Adaptive</small></div>
+              <div class="q-row"><span class="kbd">X</span><span>Toggle 2x / Normal speed</span></div>
+              <div class="q-row"><span class="kbd">J</span><span class="kbd">K</span><span class="kbd">L</span><span>YouTube shortcuts</span></div>
+            </div>
+          </div>
+          <h3>Auto quality &amp; keyboard control</h3>
+          <p>Adapts to your network speed automatically or locks your chosen resolution for the whole session.</p>
+        </article>
+
+        <article class="card">
+          <div class="art art-b"><div class="mini-win"><img src="/shots/home-hover.jpg" alt="" loading="lazy"></div></div>
+          <h3>Inline hover previews &amp; Up Next</h3>
+          <p>Rest your cursor on any thumbnail for muted inline playback, quick Watch Later, and instant queue controls.</p>
+        </article>
+
+        <article class="card">
+          <div class="art art-c">
+            <div class="mock eq">
+              <div class="bars">
+                <i style="--h:55%"></i><i style="--h:80%"></i><i style="--h:45%"></i><i style="--h:92%"></i>
+                <i style="--h:68%"></i><i style="--h:38%"></i><i style="--h:84%"></i><i style="--h:60%"></i>
+              </div>
+              <p class="eq-label">YouTube ⇄ YouTube Music</p>
+            </div>
+          </div>
+          <h3>Full YouTube Music built in</h3>
+          <p>Flip to Music mode from the sidebar whenever you want gapless audio, synced lyrics, and separate Music settings.</p>
+        </article>
+      </div>
+
+      <ul class="more">
+        <li><b>SponsorBlock</b><span>Skips sponsors, intros and self-promotions automatically.</span></li>
+        <li><b>Return YouTube Dislike</b><span>Shows community dislike counts right in the action bar.</span></li>
+        <li><b>Incognito mode</b><span>One click pauses watch history and hides account personalization.</span></li>
+        <li><b>yt-dlp fallback</b><span>If InnerTube ever hits a roadblock, playback falls back automatically.</span></li>
+      </ul>
+    </section>
+
+    <!-- Release notes (populated dynamically by /api/latest when a release is published) -->
+    <section class="new" id="new" hidden aria-labelledby="new-title">
+      <h2 id="new-title">What's new</h2>
+      <ul id="new-list"></ul>
+    </section>
+
+    <!-- Multi-OS Downloads -->
+    <section class="install" id="download" aria-labelledby="install-title">
+      <div class="install-glow" aria-hidden="true"></div>
+      <h2 id="install-title">Download for your desktop.<br><span class="dim">Batteries included.</span></h2>
+      <p class="sub">Windows and macOS builds bundle libmpv directly — extract and run. Linux ships a single native binary.</p>
+
+      <div class="os-grid" id="platforms">
+        <article class="os-card" data-os="windows">
+          <div class="os-top">
+            <span class="step-num">WIN</span>
+            <span class="os-badge" hidden>Your OS</span>
+          </div>
+          <h3>Windows</h3>
+          <p class="os-meta">Windows 10 / 11 · x86_64<br><span class="os-size" data-size="windows">Installer (.exe) + bundled libmpv</span></p>
+          <a class="cta small" href="/download/windows"><span>Download Installer</span><span class="cta-arrow" aria-hidden="true">↓</span></a>
+          <a class="alt-dl" href="/download/windows-zip">or download portable ZIP</a>
+        </article>
+
+        <article class="os-card" data-os="macos">
+          <div class="os-top">
+            <span class="step-num">MAC</span>
+            <span class="os-badge" hidden>Your OS</span>
+          </div>
+          <h3>macOS</h3>
+          <p class="os-meta">Apple Silicon (M1–M4)<br><span class="os-size" data-size="macos">Disk image (.dmg) + bundled libmpv</span></p>
+          <a class="cta small" href="/download/macos"><span>Download DMG</span><span class="cta-arrow" aria-hidden="true">↓</span></a>
+          <a class="alt-dl" href="/download/macos-zip">or download .app ZIP</a>
+        </article>
+
+        <article class="os-card" data-os="linux">
+          <div class="os-top">
+            <span class="step-num">LNX</span>
+            <span class="os-badge" hidden>Your OS</span>
+          </div>
+          <h3>Linux</h3>
+          <p class="os-meta">x86_64 · Wayland &amp; X11<br><span class="os-size" data-size="linux">AppImage (universal)</span></p>
+          <a class="cta small" href="/download/linux"><span>Download AppImage</span><span class="cta-arrow" aria-hidden="true">↓</span></a>
+          <a class="alt-dl" href="/download/linux-deb">Debian/Ubuntu .deb</a> · <a class="alt-dl" href="/download/linux-tar">tar.gz</a>
+        </article>
+      </div>
+
+      <div class="verify-card">
+        <span class="step-num">SHA-256</span>
+        <div>
+          <h3>Verify your download <span class="opt">optional</span></h3>
+          <p>Every release includes signed checksums in <a href="/download/checksums">SHA256SUMS.txt</a>. Run this after downloading to verify integrity:</p>
+          <div class="code-row">
+            <code id="verify-cmd">sha256sum -c SHA256SUMS.txt --ignore-missing</code>
+            <button class="copy" type="button" data-copy="verify-cmd">Copy</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FAQ -->
+    <section class="faq" id="faq" aria-labelledby="faq-title">
+      <h2 id="faq-title">Questions</h2>
+      <dl>
+        <div>
+          <dt>Do I need to sign in?</dt>
+          <dd>No. Home, Search, Shorts, Watch and Downloads work signed out. Sign in with Google only if you want your Subscriptions, Watch History, Playlists and Likes synced.</dd>
+        </div>
+        <div>
+          <dt>Why is it so much lighter than a browser?</dt>
+          <dd>youtube-rs is written in Rust using egui and libmpv instead of Electron or Chromium. There is no JavaScript runtime or DOM tree behind the interface.</dd>
+        </div>
+        <div>
+          <dt>Do I need to install mpv separately?</dt>
+          <dd>Not on Windows or macOS — both downloads bundle libmpv inside the package. On Linux, install your distro's <code>libmpv</code> package (e.g. <code>mpv</code> on Arch or <code>libmpv2</code> on Ubuntu/Debian).</dd>
+        </div>
+        <div>
+          <dt>Is there any telemetry or tracking?</dt>
+          <dd>None. Your sign-in tokens stay in your operating system's native keychain (Windows Credential Manager, macOS Keychain, or Linux Secret Service). Crash logs stay strictly local in your data folder.</dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>youtube-rs is built on <a href="https://github.com/grapedjuice/ytm-rs" rel="noopener">ytm-rs</a> and licensed under GPL-3.0.</p>
+    <p>Not affiliated with YouTube or Google LLC.</p>
+  </footer>
+
+  <script src="/main.js" defer></script>
+</body>
+</html>

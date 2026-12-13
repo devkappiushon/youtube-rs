@@ -1545,7 +1545,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         // before the box sees them, where they'd move the caret. Only bare arrows (Shift
         // selects text), and only suggestions for what's typed now, not ones still being replaced.
         let fresh = app.suggestions.0 == app.search_text.trim();
-        let n = if fresh { app.suggestions.1.len() + app.suggestions.2.len() } else { 0 };
+        let n = if fresh {
+            app.suggestions.1.len() + if app.music_mode { app.suggestions.2.len() } else { 0 }
+        } else {
+            0
+        };
         if app.search_focused && n > 0 && ui.input(|i| i.modifiers.is_none()) {
             ui.input_mut(|i| {
                 if i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) {
@@ -1638,7 +1642,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         if edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
             let sel = app.suggest_sel.filter(|_| fresh);
-            let hit = sel.and_then(|s| s.checked_sub(app.suggestions.1.len())).and_then(|h| app.suggestions.2.get(h)).map(|c| c.target.clone());
+            let hit = if app.music_mode {
+                sel.and_then(|s| s.checked_sub(app.suggestions.1.len())).and_then(|h| app.suggestions.2.get(h)).map(|c| c.target.clone())
+            } else {
+                None
+            };
             let picked = sel.and_then(|s| app.suggestions.1.get(s)).map(|s| s.text.clone());
             let q = picked.unwrap_or_else(|| app.search_text.trim().to_owned());
             if let Some(target) = hit {
@@ -2210,7 +2218,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                 break;
                             }
                         }
-                        if !picked {
+                        if !picked && app.music_mode {
                             suggested_hits(ui, app, follow);
                         }
                         if let Some((t, _)) = app.forgetting.take_if(|(_, at)| now - *at >= theme::secs(0.18)) {
@@ -2233,7 +2241,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
 
 /// Whether the dropdown has anything to show.
 fn suggesting_any(app: &App) -> bool {
-    !app.suggestions.1.is_empty() || !app.suggestions.2.is_empty() || link::parse(&app.search_text).is_some()
+    !app.suggestions.1.is_empty() || (app.music_mode && !app.suggestions.2.is_empty()) || link::parse(&app.search_text).is_some()
 }
 
 /// In place of suggestions, what Enter does with a link in the search box.

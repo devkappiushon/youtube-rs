@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=YouTube
+GenericName=YouTube Desktop Client
+Comment=Native Rust YouTube and YouTube Music desktop client
+Exec=youtube-rs %U
+Icon=youtube-rs
+Terminal=false
+Categories=AudioVideo;Video;Player;Network;
+Keywords=youtube;video;music;shorts;stream;mpv;
+StartupNotify=true
+StartupWMClass=youtube-rs
+MimeType=x-scheme-handler/youtube-rs;

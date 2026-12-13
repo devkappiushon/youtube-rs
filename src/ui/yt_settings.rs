@@ -63,7 +63,16 @@ impl DownloadQuality {
             Self::Best => "Best available (1080p+)",
             Self::High => "High (720p)",
             Self::Standard => "Standard (480p)",
-            Self::Low => "Low (144p)",
+            Self::Low => "Low (360p)",
+        }
+    }
+
+    pub fn max_height(self) -> u32 {
+        match self {
+            Self::Best => 2160,
+            Self::High => 720,
+            Self::Standard => 480,
+            Self::Low => 360,
         }
     }
 }
@@ -247,10 +256,7 @@ fn fmt_limit_mins(mins: u32) -> String {
 }
 
 fn downloads_dir() -> std::path::PathBuf {
-    directories::UserDirs::new()
-        .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("yt-rs")
+    crate::yt::downloads_dir()
 }
 
 /// Render the full YouTube Settings page (left category sidebar + scrollable right detail pane).
@@ -696,12 +702,20 @@ fn show_playback_tab(app: &mut App, ui: &mut Ui) -> bool {
             ui.label(RichText::new("Preferred quality").size(13.2).strong().color(Color32::from_gray(230)));
         });
         ui.horizontal_wrapped(|ui| {
-            for (h, lbl) in [(2160, "4K"), (1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p")] {
-                let sel = app.yt.preferred_height == h;
+            let auto_sel = app.yt.auto_quality;
+            let auto_btn = egui::Button::new(RichText::new("Auto").size(12.8).strong().color(if auto_sel { Color32::BLACK } else { Color32::WHITE }))
+                .fill(if auto_sel { YT_BLUE } else { Color32::from_white_alpha(20) })
+                .corner_radius(CornerRadius::same(14));
+            if ui.add(auto_btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                app.yt.auto_quality = true;
+            }
+            for (h, lbl) in [(2160, "4K"), (1440, "1440p"), (1080, "1080p"), (720, "720p"), (480, "480p"), (360, "360p")] {
+                let sel = !app.yt.auto_quality && app.yt.preferred_height == h;
                 let btn = egui::Button::new(RichText::new(lbl).size(12.8).strong().color(if sel { Color32::BLACK } else { Color32::WHITE }))
                     .fill(if sel { YT_BLUE } else { Color32::from_white_alpha(20) })
                     .corner_radius(CornerRadius::same(14));
                 if ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    app.yt.auto_quality = false;
                     app.yt.preferred_height = h;
                 }
             }
@@ -764,6 +778,8 @@ fn show_downloads_tab(app: &mut App, ui: &mut Ui) -> bool {
                         }
                     }
                 }
+                app.yt.downloads.retain(|d| !d.done);
+                app.yt.downloads_dirty = true;
                 app.yt.saved_toast = Some(format!("Deleted {removed} downloaded file(s)"));
             }
         });

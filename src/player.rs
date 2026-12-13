@@ -215,6 +215,7 @@ pub struct PlayerStatus {
     pub speed: f64,
     pub video_w: i64,
     pub video_h: i64,
+    pub cache_speed_bps: u64,
 }
 
 impl Default for PlayerStatus {
@@ -231,6 +232,7 @@ impl Default for PlayerStatus {
             speed: 1.0,
             video_w: 0,
             video_h: 0,
+            cache_speed_bps: 0,
         }
     }
 }
@@ -326,6 +328,15 @@ pub struct VideoPlayer {
 impl VideoPlayer {
     /// Create and initialize a `libmpv` instance configured for embedded rendering.
     pub fn new() -> anyhow::Result<Self> {
+        Self::new_with_opts(false)
+    }
+
+    /// Lightweight `libmpv` instance for inline hover previews (4 MiB cache, 2 decoder threads).
+    pub fn new_preview() -> anyhow::Result<Self> {
+        Self::new_with_opts(true)
+    }
+
+    fn new_with_opts(preview: bool) -> anyhow::Result<Self> {
         let handle = unsafe { mpv_create() };
         if handle.is_null() {
             anyhow::bail!("mpv_create returned null");
@@ -336,7 +347,7 @@ impl VideoPlayer {
             check(unsafe { mpv_set_option_string(handle, ck.as_ptr(), cv.as_ptr()) })
         };
 
-        let hwdec = default_hwdec();
+        let hwdec = if preview { "no".to_owned() } else { default_hwdec() };
         let init = (|| -> anyhow::Result<()> {
             set_opt("vo", "libmpv")?;
             // Platform-safe hardware decode (macOS VideoToolbox / Windows D3D11VA copy-back;
@@ -346,7 +357,7 @@ impl VideoPlayer {
             if hwdec != "no" {
                 set_opt("hwdec-codecs", "all")?;
             }
-            set_opt("vd-lavc-threads", "0")?;
+            set_opt("vd-lavc-threads", if preview { "2" } else { "0" })?;
             set_opt("opengl-pbo", "no")?;
             set_opt("keep-open", "yes")?;
             set_opt("ytdl", "no")?;
@@ -356,8 +367,8 @@ impl VideoPlayer {
             set_opt("input-default-bindings", "no")?;
             set_opt("input-vo-keyboard", "no")?;
             set_opt("cache", "yes")?;
-            set_opt("demuxer-max-bytes", "64MiB")?;
-            set_opt("demuxer-max-back-bytes", "32MiB")?;
+            set_opt("demuxer-max-bytes", if preview { "4MiB" } else { "64MiB" })?;
+            set_opt("demuxer-max-back-bytes", if preview { "1MiB" } else { "32MiB" })?;
             set_opt("network-timeout", "15")?;
             check(unsafe { mpv_initialize(handle) })
         })();
@@ -399,6 +410,11 @@ impl VideoPlayer {
         start_secs: f64,
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
+        // Flush any active stream before loading a new URL/quality so libmpv immediately
+        // switches resolution instead of keeping buffered frames from the previous stream.
+        if inner.active {
+            let _ = Self::command(inner.handle, &["stop"]);
+        }
         if let Some(ua) = user_agent {
             Self::set_str(inner.handle, "user-agent", ua)?;
         }
@@ -475,6 +491,12 @@ impl VideoPlayer {
         Self::set_str(inner.handle, "af", if on { "lavfi=[dynaudnorm]" } else { "" })
     }
 
+    /// Cap or auto-select HLS livestream bitrate (`"max"`, `"min"`, `"no"`, or bits/sec string).
+    pub fn set_hls_bitrate(&self, val: &str) -> anyhow::Result<()> {
+        let inner = self.inner.lock().unwrap();
+        Self::set_str(inner.handle, "hls-bitrate", val)
+    }
+
     /// Step forward one frame (pauses if playing, just like YouTube's `.` key).
     pub fn frame_step(&self) -> anyhow::Result<()> {
         let inner = self.inner.lock().unwrap();
@@ -511,6 +533,7 @@ impl VideoPlayer {
             speed: Self::get_double(h, "speed").unwrap_or(1.0),
             video_w: Self::get_i64(h, "video-params/w").unwrap_or(0),
             video_h: Self::get_i64(h, "video-params/h").unwrap_or(0),
+            cache_speed_bps: Self::get_i64(h, "cache-speed").unwrap_or(0).max(0) as u64,
         }
     }
 

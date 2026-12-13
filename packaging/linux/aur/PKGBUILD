@@ -1,0 +1,24 @@
+# Maintainer: manish0467 <manish0467@users.noreply.github.com>
+pkgname=youtube-rs-bin
+pkgver=0.5.0beta1
+_tag=v0.5.0-beta.1
+pkgrel=1
+pkgdesc="Native Rust desktop client for YouTube and YouTube Music powered by libmpv"
+arch=('x86_64')
+url="https://github.com/manish0467/youtube-rs"
+license=('GPL-3.0-only')
+depends=('mpv' 'gtk3' 'webkit2gtk-4.1' 'alsa-lib' 'dbus' 'libayatana-appindicator')
+optdepends=('ffmpeg: mux audio and video for offline downloads')
+provides=('youtube-rs')
+conflicts=('youtube-rs')
+source=("youtube-rs-${_tag}.tar.gz::${url}/releases/download/${_tag}/youtube-rs-linux-x86_64.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "${srcdir}/youtube-rs-linux-x86_64"
+  install -Dm755 youtube-rs "${pkgdir}/usr/bin/youtube-rs"
+  install -Dm644 youtube-rs.desktop "${pkgdir}/usr/share/applications/youtube-rs.desktop"
+  install -Dm644 youtube-rs.png "${pkgdir}/usr/share/icons/hicolor/256x256/apps/youtube-rs.png"
+  install -Dm644 com.manish0467.youtube-rs.metainfo.xml "${pkgdir}/usr/share/metainfo/com.manish0467.youtube-rs.metainfo.xml"
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}

@@ -8,6 +8,54 @@ use serde_json::{Value, json};
 
 use crate::ytmapi::Api;
 
+// ---------------------------------------------------------------------------- Downloads Storage
+
+/// Single source of truth for offline YouTube video downloads (`~/Videos/yt-rs`).
+pub fn downloads_dir() -> std::path::PathBuf {
+    directories::UserDirs::new()
+        .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(|| crate::data_dir().join("videos"))
+        .join("yt-rs")
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct SavedDownloadMeta {
+    pub video_id: String,
+    pub title: String,
+}
+
+const DOWNLOADS_INDEX: &str = "downloads-index.json";
+
+pub fn load_download_index(dir: &std::path::Path) -> std::collections::HashMap<String, SavedDownloadMeta> {
+    std::fs::read_to_string(dir.join(DOWNLOADS_INDEX))
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default()
+}
+
+pub fn record_download_meta(dir: &std::path::Path, file_name: &str, video_id: &str, title: &str) {
+    let mut map = load_download_index(dir);
+    map.insert(
+        file_name.to_owned(),
+        SavedDownloadMeta {
+            video_id: video_id.to_owned(),
+            title: title.to_owned(),
+        },
+    );
+    if let Ok(json) = serde_json::to_string_pretty(&map) {
+        let _ = std::fs::write(dir.join(DOWNLOADS_INDEX), json);
+    }
+}
+
+pub fn remove_download_meta(dir: &std::path::Path, file_name: &str) {
+    let mut map = load_download_index(dir);
+    if map.remove(file_name).is_some()
+        && let Ok(json) = serde_json::to_string_pretty(&map)
+    {
+        let _ = std::fs::write(dir.join(DOWNLOADS_INDEX), json);
+    }
+}
+
 // ---------------------------------------------------------------------------- Data Models
 
 #[derive(Clone, Debug, Default, PartialEq)]

@@ -1,0 +1,16 @@
+{
+  // The youtube-rs desktop website: static files from ./public, and a small edge Worker
+  // (src/index.js) for /api/latest and /download/{windows,macos,linux,checksums}.
+  // Deploy from this folder with `npx wrangler deploy`.
+  "name": "youtube-rs",
+  "main": "src/index.js",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "not_found_handling": "404-page",
+    "run_worker_first": ["/api/*", "/download", "/download/*"]
+  }
+}

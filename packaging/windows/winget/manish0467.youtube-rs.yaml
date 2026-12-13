@@ -1,0 +1,17 @@
+# Winget manifest template (ready to submit to microsoft/winget-pkgs when repo goes public)
+PackageIdentifier: manish0467.youtube-rs
+PackageVersion: 0.5.0-beta.1
+PackageLocale: en-US
+Publisher: manish0467
+PackageName: youtube-rs
+License: GPL-3.0-only
+ShortDescription: Native Rust desktop client for YouTube and YouTube Music powered by libmpv.
+PackageUrl: https://github.com/manish0467/youtube-rs
+InstallerType: nullsoft
+Scope: user
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.1/youtube-rs-setup-x86_64.exe
+    InstallerSha256: REPLACE_WITH_SHA256_FROM_RELEASE
+ManifestType: singleton
+ManifestVersion: 1.6.0

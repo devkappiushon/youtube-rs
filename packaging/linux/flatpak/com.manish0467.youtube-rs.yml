@@ -1,0 +1,31 @@
+app-id: com.manish0467.youtube-rs
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: youtube-rs
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --talk-name=org.freedesktop.secrets
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.mpris.MediaPlayer2.youtube-rs
+  - --filesystem=xdg-videos/yt-rs:create
+
+modules:
+  - name: youtube-rs
+    buildsystem: simple
+    build-commands:
+      - install -Dm755 youtube-rs /app/bin/youtube-rs
+      - install -Dm644 youtube-rs.desktop /app/share/applications/com.manish0467.youtube-rs.desktop
+      - install -Dm644 youtube-rs.png /app/share/icons/hicolor/256x256/apps/com.manish0467.youtube-rs.png
+      - install -Dm644 com.manish0467.youtube-rs.metainfo.xml /app/share/metainfo/com.manish0467.youtube-rs.metainfo.xml
+    sources:
+      - type: archive
+        url: https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.1/youtube-rs-linux-x86_64.tar.gz
+        sha256: REPLACE_WITH_SHA256_FROM_RELEASE

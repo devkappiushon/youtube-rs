@@ -35,8 +35,20 @@ pub struct DownloadTask {
     pub title: String,
     pub downloaded: u64,
     pub total: Option<u64>,
+    pub speed_bps: u64,
+    pub stage: String,
     pub done: bool,
+    pub error: Option<String>,
     pub path: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct SavedDownload {
+    pub path: std::path::PathBuf,
+    pub file_name: String,
+    pub title: String,
+    pub video_id: Option<String>,
+    pub size: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -64,6 +76,7 @@ pub struct SaveDialogState {
 pub struct YoutubeState {
     pub player: Option<VideoPlayer>,
     pub hover_player: Option<VideoPlayer>,
+    pub hover_idle_since: Option<f64>,
     pub hover_video_id: Option<String>,
     pub hover_seen_this_frame: Option<String>,
     pub hover_since: f64,
@@ -76,6 +89,8 @@ pub struct YoutubeState {
     pub last_saved_thumb: Option<(String, String)>,
     pub rich_toast: Option<(String, String, f64)>,
     pub preferred_height: u32,
+    pub auto_quality: bool,
+    pub last_net_bps: u64,
     pub home: FeedPage,
     pub home_loaded: bool,
     pub shorts: FeedPage,
@@ -132,8 +147,9 @@ pub struct YoutubeState {
     pub open_replies: std::collections::HashSet<String>,
     pub loading_replies: std::collections::HashSet<String>,
     pub watch_scrolled_past: bool,
+    pub scroll_to_top: bool,
     pub watch_drawer_open: bool,
-    pub plan: Option<PlaybackPlan>,
+    pub plan: Option<std::sync::Arc<PlaybackPlan>>,
     pub active_video_id: Option<String>,
     pub active_quality_idx: usize,
     pub active_audio_idx: usize,
@@ -160,6 +176,8 @@ pub struct YoutubeState {
     pub hidden_channels: std::collections::HashSet<String>,
     pub saved_toast: Option<String>,
     pub downloads: Vec<DownloadTask>,
+    pub cached_downloads: Vec<SavedDownload>,
+    pub downloads_dirty: bool,
     pub sponsor_segments: Vec<Segment>,
     pub last_skipped_end: f64,
     pub theater: bool,
@@ -168,6 +186,7 @@ pub struct YoutubeState {
     pub last_continuation: Option<String>,
     pub loading_watch: bool,
     pub status: PlayerStatus,
+    pub last_status_poll: Option<std::time::Instant>,
     pub error: Option<String>,
 }
 
@@ -243,6 +262,7 @@ impl Default for YoutubeState {
         Self {
             player,
             hover_player: None,
+            hover_idle_since: None,
             hover_video_id: None,
             hover_seen_this_frame: None,
             hover_since: 0.0,
@@ -255,6 +275,8 @@ impl Default for YoutubeState {
             last_saved_thumb: None,
             rich_toast: None,
             preferred_height: 1080,
+            auto_quality: true,
+            last_net_bps: 0,
             home: FeedPage::default(),
             home_loaded: false,
             shorts: FeedPage::default(),
@@ -311,6 +333,7 @@ impl Default for YoutubeState {
             open_replies: std::collections::HashSet::new(),
             loading_replies: std::collections::HashSet::new(),
             watch_scrolled_past: false,
+            scroll_to_top: false,
             watch_drawer_open: false,
             plan: None,
             active_video_id: None,
@@ -339,6 +362,8 @@ impl Default for YoutubeState {
             hidden_channels: std::collections::HashSet::new(),
             saved_toast: None,
             downloads: Vec::new(),
+            cached_downloads: Vec::new(),
+            downloads_dirty: true,
             sponsor_segments: Vec::new(),
             last_skipped_end: -1.0,
             theater: false,
@@ -347,6 +372,7 @@ impl Default for YoutubeState {
             last_continuation: None,
             loading_watch: false,
             status: PlayerStatus::default(),
+            last_status_poll: None,
             error: None,
         }
     }
@@ -363,7 +389,9 @@ impl YoutubeState {
     /// Start watching `video_id`: fetches Watch metadata, full `PlaybackPlan`, and SponsorBlock segments.
     pub fn open_watch(&mut self, video_id: &str, backend: &Backend) {
         self.stop_hover();
-        if self.active_video_id.as_deref() == Some(video_id) && self.plan.is_some() {
+        let already_offline = self.active_video_id.as_deref() == Some(video_id)
+            && self.watch.as_ref().is_some_and(|w| w.channel_name == "Downloaded • Offline");
+        if already_offline || (self.active_video_id.as_deref() == Some(video_id) && self.plan.is_some()) {
             return;
         }
         // Stop the previous video immediately and clear status so its playback position
@@ -371,6 +399,10 @@ impl YoutubeState {
         if let Some(p) = &self.player {
             p.stop();
         }
+        // Release the secondary hover preview libmpv instance immediately when opening a full video.
+        self.hover_player = None;
+        self.hover_idle_since = None;
+        self.last_status_poll = None;
         self.status = PlayerStatus::default();
         self.active_video_id = Some(video_id.to_owned());
         self.watch = None;
@@ -433,6 +465,101 @@ impl YoutubeState {
         self.osd = Some((msg.into(), now + 0.85));
     }
 
+    /// Start a video download respecting `settings.download_quality`, with duplicate guard.
+    pub fn start_download(&mut self, video_id: String, title: String, backend: &Backend) {
+        if self.downloads.iter().any(|d| d.video_id == video_id && !d.done) {
+            self.saved_toast = Some("Already downloading this video".into());
+            return;
+        }
+        let max_height = self.settings.download_quality.max_height();
+        self.downloads.retain(|d| d.video_id != video_id);
+        self.downloads.insert(
+            0,
+            DownloadTask {
+                video_id: video_id.clone(),
+                title: title.clone(),
+                downloaded: 0,
+                total: None,
+                speed_bps: 0,
+                stage: "Starting...".into(),
+                done: false,
+                error: None,
+                path: None,
+            },
+        );
+        self.saved_toast = Some("Downloading — check Downloads tab".into());
+        backend.request(Req::YtDownload { video_id, title, max_height });
+    }
+
+    /// Play a downloaded local file directly inside the built-in `libmpv` Watch player.
+    pub fn play_offline_file(&mut self, path: &std::path::Path, title: String, video_id: Option<String>) -> Option<String> {
+        self.stop_hover();
+        let path_str = path.to_string_lossy().into_owned();
+        let vid_key = video_id.unwrap_or_else(|| format!("local:{path_str}"));
+        if let Some(p) = &self.player {
+            let _ = p.load(&path_str, None, None, 0.0);
+        }
+        self.active_video_id = Some(vid_key.clone());
+        self.loading_watch = false;
+        self.error = None;
+        self.plan = None;
+        self.watch = Some(WatchData {
+            video_id: vid_key.clone(),
+            title,
+            channel_name: "Downloaded • Offline".into(),
+            ..Default::default()
+        });
+        Some(vid_key)
+    }
+
+    /// Refresh cached list of saved offline videos on disk (avoids 60fps `read_dir` I/O).
+    pub fn refresh_saved_downloads(&mut self) {
+        let dl_dir = crate::yt::downloads_dir();
+        let index = crate::yt::load_download_index(&dl_dir);
+        let mut files: Vec<SavedDownload> = std::fs::read_dir(&dl_dir)
+            .ok()
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| {
+                let p = e.path();
+                if !p.is_file() {
+                    return None;
+                }
+                let file_name = p.file_name()?.to_string_lossy().into_owned();
+                if file_name == "downloads-index.json" || file_name.ends_with(".part") {
+                    return None;
+                }
+                let size = e.metadata().ok().map(|m| m.len()).unwrap_or(0);
+                let meta = index.get(&file_name);
+                let fallback_title = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| file_name.clone());
+                Some(SavedDownload {
+                    path: p,
+                    file_name,
+                    title: meta.map(|m| m.title.clone()).unwrap_or(fallback_title),
+                    video_id: meta.map(|m| m.video_id.clone()),
+                    size,
+                })
+            })
+            .collect();
+        files.sort_by_key(|a| a.title.to_lowercase());
+        self.cached_downloads = files;
+        self.downloads_dirty = false;
+    }
+
+    /// Delete a downloaded video file from the device and update both session state and index.
+    pub fn delete_downloaded_file(&mut self, path: &std::path::Path) {
+        let _ = std::fs::remove_file(path);
+        let dl_dir = crate::yt::downloads_dir();
+        if let Some(fname) = path.file_name().and_then(|s| s.to_str()) {
+            crate::yt::remove_download_meta(&dl_dir, fname);
+        }
+        let path_str = path.display().to_string();
+        self.downloads.retain(|d| d.path.as_deref() != Some(path_str.as_str()));
+        self.downloads_dirty = true;
+        self.saved_toast = Some("Deleted video from device".into());
+    }
+
     /// Open YouTube's floating `Save to...` playlist popover for a video.
     pub fn open_save_dialog(&mut self, video_id: String, thumbnail: String, anchor: egui::Pos2, backend: &Backend) {
         self.stop_hover();
@@ -471,7 +598,11 @@ impl YoutubeState {
             self.stop_hover();
             self.hover_video_id = seen;
             self.hover_since = now;
+            if self.hover_video_id.is_none() && self.hover_player.is_some() {
+                self.hover_idle_since = Some(now);
+            }
         } else if let Some(vid) = self.hover_video_id.clone() {
+            self.hover_idle_since = None;
             if now - self.hover_since >= 0.55 {
                 if self.hover_requested_id.as_deref() != Some(vid.as_str()) {
                     self.hover_requested_id = Some(vid.clone());
@@ -480,6 +611,12 @@ impl YoutubeState {
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
+        } else if let Some(idle_since) = self.hover_idle_since
+            && now - idle_since >= 20.0
+        {
+            // Free secondary libmpv instance + decoder buffers after 20s without hover previews.
+            self.hover_player = None;
+            self.hover_idle_since = None;
         }
         if self.hover_plan.as_ref().map(|p| p.video_id.as_str()) == self.hover_video_id.as_deref()
             && self.hover_video_id.is_some()
@@ -492,7 +629,7 @@ impl YoutubeState {
     fn start_hover_plan(&mut self, ctx: &egui::Context) {
         let Some(plan) = self.hover_plan.clone() else { return };
         if self.hover_player.is_none() {
-            match VideoPlayer::new() {
+            match VideoPlayer::new_preview() {
                 Ok(p) => {
                     let c = ctx.clone();
                     p.set_repaint_callback(move || c.request_repaint());
@@ -504,6 +641,7 @@ impl YoutubeState {
                 }
             }
         }
+        self.hover_idle_since = None;
         let Some(player) = &self.hover_player else { return };
         let _ = player.set_muted(self.hover_muted);
         let res = if plan.is_live {
@@ -560,12 +698,27 @@ impl YoutubeState {
         backend.request(Req::YtChannel { id: channel_id.to_owned(), params: None, continuation: None });
     }
 
-    /// Poll `libmpv` status, run SponsorBlock auto-skip, and advance queue/autoplay on EOF.
+    /// Poll `libmpv` status (throttled to ~15 Hz to avoid per-frame FFI/mutex contention),
+    /// run SponsorBlock auto-skip, and advance queue/autoplay on EOF.
     pub fn tick(&mut self) {
         let Some(player) = &self.player else { return };
+        let now_inst = std::time::Instant::now();
+        if self.status.active
+            && self.last_status_poll.is_some_and(|t| now_inst.duration_since(t) < std::time::Duration::from_millis(65))
+        {
+            return;
+        }
+        self.last_status_poll = Some(now_inst);
         self.status = player.status();
         if !self.status.active {
             return;
+        }
+        if self.status.cache_speed_bps > 0 {
+            self.last_net_bps = if self.last_net_bps == 0 {
+                self.status.cache_speed_bps
+            } else {
+                (self.last_net_bps * 3 + self.status.cache_speed_bps) / 4
+            };
         }
         if self.status.eof && !self.eof_handled && self.status.duration > 1.0 {
             self.eof_handled = true;
@@ -761,7 +914,8 @@ impl YoutubeState {
                     return true;
                 }
                 self.loading_watch = false;
-                self.active_quality_idx = plan.pick_quality_index(self.preferred_height);
+                let target_h = if self.auto_quality { self.auto_target_height() } else { self.preferred_height };
+                self.active_quality_idx = plan.pick_quality_index(target_h);
                 let resume_at = if self.incognito {
                     0.0
                 } else {
@@ -772,7 +926,7 @@ impl YoutubeState {
                         .map(|(p, _)| p)
                         .unwrap_or(0.0)
                 };
-                self.plan = Some((**plan).clone());
+                self.plan = Some(std::sync::Arc::new((**plan).clone()));
                 self.start_current_plan(resume_at);
                 true
             }
@@ -879,13 +1033,16 @@ impl YoutubeState {
                 self.notifications = items.clone();
                 true
             }
-            Resp::YtDownloadProgress { video_id, title, downloaded, total, done, path } => {
+            Resp::YtDownloadProgress { video_id, title, downloaded, total, speed_bps, stage, done, error, path } => {
                 if let Some(existing) = self.downloads.iter_mut().find(|d| d.video_id == *video_id) {
                     existing.downloaded = *downloaded;
                     if total.is_some() {
                         existing.total = *total;
                     }
+                    existing.speed_bps = *speed_bps;
+                    existing.stage = stage.clone();
                     existing.done = *done;
+                    existing.error = error.clone();
                     if path.is_some() {
                         existing.path = path.clone();
                     }
@@ -897,10 +1054,16 @@ impl YoutubeState {
                             title: title.clone(),
                             downloaded: *downloaded,
                             total: *total,
+                            speed_bps: *speed_bps,
+                            stage: stage.clone(),
                             done: *done,
+                            error: error.clone(),
                             path: path.clone(),
                         },
                     );
+                }
+                if *done {
+                    self.downloads_dirty = true;
                 }
                 true
             }
@@ -916,6 +1079,7 @@ impl YoutubeState {
                 true
             }
             Resp::YtDownloaded { path } => {
+                self.downloads_dirty = true;
                 self.saved_toast = Some(format!("Downloaded: {path}"));
                 true
             }
@@ -947,16 +1111,52 @@ impl YoutubeState {
         }
     }
 
+    /// Adaptive target resolution based on measured network throughput (`cache-speed` in bytes/sec).
+    fn auto_target_height(&self) -> u32 {
+        let bps = self.last_net_bps;
+        if bps == 0 {
+            720
+        } else if bps >= 3_500_000 {
+            1440
+        } else if bps >= 1_500_000 {
+            1080
+        } else if bps >= 600_000 {
+            720
+        } else if bps >= 250_000 {
+            480
+        } else {
+            360
+        }
+    }
+
     fn start_current_plan(&mut self, start_secs: f64) {
         let Some(player) = &self.player else { return };
         let Some(plan) = &self.plan else { return };
         let res = if plan.is_live {
+            let hls_cap = if self.auto_quality {
+                match self.auto_target_height() {
+                    h if h >= 1080 => "max",
+                    720 => "4500000",
+                    480 => "1800000",
+                    _ => "900000",
+                }
+            } else {
+                match self.preferred_height {
+                    h if h >= 1440 => "max",
+                    1080 => "9000000",
+                    720 => "4500000",
+                    480 => "1800000",
+                    _ => "900000",
+                }
+            };
+            let _ = player.set_hls_bitrate(hls_cap);
             if let Some(hls) = &plan.hls_manifest_url {
                 player.load(hls, None, Some(crate::innertube::UA), 0.0)
             } else {
                 Err(anyhow::anyhow!("no HLS manifest for live stream"))
             }
         } else if let Some(vid) = plan.videos.get(self.active_quality_idx) {
+            log::info!("mpv: loading {} ({}) at {:.1}s", vid.label, vid.codec.label(), start_secs);
             let aud = plan
                 .audios
                 .get(self.active_audio_idx)
@@ -2639,15 +2839,24 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             ui.add_space(10.0);
             let narrow_actions = ui.available_width() < 560.0;
             let draw_like_dislike = |ui: &mut Ui, state: &mut YoutubeState, w: &WatchData| {
-                // Unified YouTube Like | Dislike pill (explicit left-to-right inside so RTL parent never reverses it)
+                // Unified YouTube Like | Dislike pill: pin exact inner width so a right-to-left
+                // parent layout never stretches empty space inside the pill.
+                let like_w = if w.like_count.is_empty() { 24.0 } else { 28.0 + w.like_count.len() as f32 * 7.8 };
+                let dis_text = state.dislikes.filter(|&n| n > 0).map(fmt_compact);
+                let dis_w = match &dis_text {
+                    Some(dt) => 28.0 + dt.len() as f32 * 7.8,
+                    None => 24.0,
+                };
+                let pill_inner_w = like_w + 8.0 + 1.0 + 8.0 + dis_w;
                 egui::Frame::new()
                     .fill(Color32::from_white_alpha(22))
                     .corner_radius(CornerRadius::same(18))
                     .inner_margin(egui::Margin::symmetric(12, 6))
                     .show(ui, |ui| {
+                        ui.set_min_width(pill_inner_w);
+                        ui.set_max_width(pill_inner_w);
                         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            let like_w = if w.like_count.is_empty() { 26.0 } else { 28.0 + w.like_count.len() as f32 * 8.0 };
                             let (lr, lresp) = ui.allocate_exact_size(vec2(like_w, 24.0), Sense::click());
                             let like_col = if w.liked { Color32::from_rgb(62, 166, 255) } else { Color32::WHITE };
                             if w.liked {
@@ -2672,8 +2881,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                             let (div_r, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
                             ui.painter().line_segment([div_r.center_top(), div_r.center_bottom()], egui::Stroke::new(1.0, Color32::from_white_alpha(45)));
 
-                            let dis_text = state.dislikes.filter(|&n| n > 0).map(fmt_compact);
-                            let dis_w = if dis_text.is_some() { 56.0 } else { 26.0 };
                             let (dr, dresp) = ui.allocate_exact_size(vec2(dis_w, 24.0), Sense::click());
                             let dis_col = if w.disliked { Color32::from_rgb(62, 166, 255) } else { Color32::WHITE };
                             if w.disliked {
@@ -2735,8 +2942,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 );
                 yt_icon(ui, dl_r.center(), 20.0, "bytes://yt-icons/download.png", include_bytes!("../../assets/yt-icons/download.png"), Color32::WHITE);
                 if dl_resp.on_hover_text("Download").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    state.saved_toast = Some("Downloading — check Downloads tab".into());
-                    backend.request(Req::YtDownload { video_id: w.video_id.clone(), title: w.title.clone() });
+                    state.start_download(w.video_id.clone(), w.title.clone(), backend);
                 }
             };
 
@@ -3400,7 +3606,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                         ui.painter().rect_filled(wl_rect, CornerRadius::same(6), Color32::from_black_alpha(if wl_resp.hovered() { 235 } else { 190 }));
                         yt_icon(ui, wl_rect.center(), 15.0, "bytes://yt-icons/watch_later.png", include_bytes!("../../assets/yt-icons/watch_later.png"), Color32::WHITE);
                         ui.painter().rect_filled(q_rect, CornerRadius::same(6), Color32::from_black_alpha(if q_resp.hovered() { 235 } else { 190 }));
-                        ui.painter().text(q_rect.center(), Align2::CENTER_CENTER, crate::theme::icon::LIST_PLUS, egui::FontId::proportional(14.0), Color32::WHITE);
+                        super::widgets::icon_at(ui, q_rect.center(), crate::theme::icon::LIST_PLUS, 14.0, Color32::WHITE);
                         if wl_resp.on_hover_text("Watch later").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             overlay_clicked = true;
                             state.last_saved_thumb = Some((card.video_id.clone(), card.thumbnail.clone()));
@@ -3562,9 +3768,14 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
         .or_else(|| state.plan.as_ref().map(|p| p.author.clone()))
         .unwrap_or_default();
 
+    let screen = ctx.content_rect();
+    let default_pos = pos2((screen.right() - card_w - 18.0).max(screen.left() + 12.0), (screen.bottom() - (vid_h + 62.0) - 18.0).max(screen.top() + 12.0));
+
     egui::Area::new(egui::Id::unique("yt-corner-mini"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -18.0))
+        .default_pos(default_pos)
+        .movable(true)
+        .constrain(true)
         .show(ctx, |ui| {
             egui::Frame::NONE
                 .fill(Color32::from_rgb(24, 24, 24))
@@ -3582,8 +3793,8 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                     ui.set_max_width(card_w);
                     ui.spacing_mut().item_spacing = Vec2::ZERO;
 
-                    // 1. 16:9 live video surface with hover scrim, Expand / Close / Play-Pause, and interactive red seekbar
-                    let (vrect, vresp) = ui.allocate_exact_size(vec2(card_w, vid_h), Sense::click());
+                    // 1. 16:9 live video surface (Sense::hover so dragging moves the PiP and overlay buttons receive clicks cleanly)
+                    let (vrect, _vresp) = ui.allocate_exact_size(vec2(card_w, vid_h), Sense::hover());
                     ui.painter().rect_filled(
                         vrect,
                         CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 },
@@ -3595,7 +3806,6 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
 
                     let hovered = ui.rect_contains_pointer(vrect);
                     let show_overlay = hovered || status.paused;
-                    let mut overlay_clicked = false;
 
                     if show_overlay {
                         // Subtle dark vignette over the video when hovered or paused
@@ -3614,9 +3824,21 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                             Color32::from_black_alpha(if exp_resp.hovered() { 210 } else { 145 }),
                         );
                         ui.painter().text(exp_r.center(), Align2::CENTER_CENTER, "⤢", egui::FontId::proportional(15.0), Color32::WHITE);
-                        if exp_resp.on_hover_text("Expand").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            overlay_clicked = true;
+                        if exp_resp.on_hover_text("Expand to Watch").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                             nav = YtNav::Watch(vid_id.clone());
+                        }
+
+                        // Top-left + 38px: Fullscreen directly from PiP
+                        let fs_r = Rect::from_min_size(pos2(vrect.left() + 46.0, vrect.top() + 10.0), vec2(30.0, 30.0));
+                        let fs_resp = ui.interact(fs_r, ui.scope_id().with("mini-fs"), Sense::click());
+                        ui.painter().circle_filled(
+                            fs_r.center(),
+                            15.0,
+                            Color32::from_black_alpha(if fs_resp.hovered() { 210 } else { 145 }),
+                        );
+                        yt_icon(ui, fs_r.center(), 15.0, "bytes://yt-icons/fullscreen.png", include_bytes!("../../assets/yt-icons/fullscreen.png"), Color32::WHITE);
+                        if fs_resp.on_hover_text("Full screen").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            nav = YtNav::ToggleFullscreen;
                         }
 
                         // Top-right: Close miniplayer
@@ -3628,11 +3850,10 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                             Color32::from_black_alpha(if cls_resp.hovered() { 210 } else { 145 }),
                         );
                         ui.painter().text(cls_r.center(), Align2::CENTER_CENTER, "✕", egui::FontId::proportional(13.5), Color32::WHITE);
-                        if cls_resp.on_hover_text("Close miniplayer").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            overlay_clicked = true;
-                            if let Some(player) = &state.player {
-                                player.stop();
-                            }
+                        if cls_resp.on_hover_text("Close miniplayer").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                            && let Some(player) = &state.player
+                        {
+                            player.stop();
                         }
 
                         // Center: Large circular Play / Pause button
@@ -3649,11 +3870,9 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                             .on_hover_text(if status.paused { "Play" } else { "Pause" })
                             .on_hover_cursor(egui::CursorIcon::PointingHand)
                             .clicked()
+                            && let Some(player) = &state.player
                         {
-                            overlay_clicked = true;
-                            if let Some(player) = &state.player {
-                                let _ = player.toggle_pause();
-                            }
+                            let _ = player.toggle_pause();
                         }
 
                         // Bottom-right timestamp / LIVE pill
@@ -3690,14 +3909,9 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                             && let Some(ptr) = seek_resp.interact_pointer_pos()
                             && let Some(player) = &state.player
                         {
-                            overlay_clicked = true;
                             let f = ((ptr.x - bar_rect.left()) / bar_rect.width().max(1.0)).clamp(0.0, 1.0) as f64;
                             let _ = player.seek_abs(f * dur);
                         }
-                    }
-
-                    if !overlay_clicked && vresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        nav = YtNav::Watch(vid_id.clone());
                     }
 
                     // 2. Clean bottom metadata & quick-controls strip
@@ -3707,7 +3921,7 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
                                 // Left: Title + Channel name (click to return to Watch page)
-                                let text_w = (card_w - 24.0 - 118.0).max(120.0);
+                                let text_w = (card_w - 24.0 - 148.0).max(110.0);
                                 let info_resp = ui
                                     .allocate_ui(vec2(text_w, 36.0), |ui| {
                                         ui.set_min_width(text_w);
@@ -3737,9 +3951,9 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                                     nav = YtNav::Watch(vid_id.clone());
                                 }
 
-                                // Right: Compact circular Play/Pause, Mute, Expand, Close buttons
+                                // Right: Compact circular Play/Pause, Mute, Expand, Fullscreen, Close buttons
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    ui.spacing_mut().item_spacing.x = 3.0;
                                     let mini_btn = |ui: &mut Ui, glyph: &str, tip: &str| -> bool {
                                         let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
                                         if resp.hovered() {
@@ -3760,6 +3974,14 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                                         && let Some(player) = &state.player
                                     {
                                         player.stop();
+                                    }
+                                    let (bfs_r, bfs_resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                                    if bfs_resp.hovered() {
+                                        ui.painter().circle_filled(bfs_r.center(), 13.0, Color32::from_white_alpha(26));
+                                    }
+                                    yt_icon(ui, bfs_r.center(), 14.5, "bytes://yt-icons/fullscreen.png", include_bytes!("../../assets/yt-icons/fullscreen.png"), Color32::from_gray(235));
+                                    if bfs_resp.on_hover_text("Full screen").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        nav = YtNav::ToggleFullscreen;
                                     }
                                     if mini_btn(ui, "⤢", "Expand to Watch") {
                                         nav = YtNav::Watch(vid_id.clone());
@@ -3804,15 +4026,25 @@ fn video_grid(ui: &mut Ui, videos: &[VideoCard], state: &mut YoutubeState, backe
         .collect();
 
     let allow_hover = state.settings.video_previews && state.save_dialog.is_none() && !ui.ctx().any_popup_open();
+    let clip = ui.clip_rect();
+    let card_h = thumb_h + 96.0;
 
     for row in visible.chunks(cols) {
+        // Viewport culling: skip layout & painting for rows well above/below the visible viewport
+        // while keeping a 320px prefetch margin so thumbnails decode just before scrolling into view.
+        let row_top = ui.cursor().min.y;
+        let row_bottom = row_top + card_h;
+        if row_bottom < clip.top() - 320.0 || row_top > clip.bottom() + 320.0 {
+            ui.allocate_space(vec2(avail, card_h));
+            ui.add_space(12.0);
+            continue;
+        }
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = 0.0;
             for (i, card) in row.iter().enumerate() {
                 if i > 0 {
                     ui.add_space(gap);
                 }
-                let card_h = thumb_h + 96.0;
                 let card_origin = ui.cursor().min;
                 let card_outer = Rect::from_min_size(card_origin, vec2(card_w, card_h));
                 let is_hovered = allow_hover && ui.rect_contains_pointer(card_outer);
@@ -4010,6 +4242,7 @@ fn video_grid(ui: &mut Ui, videos: &[VideoCard], state: &mut YoutubeState, backe
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             if let Some(av) = &card.channel_avatar {
+                                track_remote_image(ui.ctx(), av);
                                 let av_img = egui::Image::from_uri(av)
                                     .fit_to_exact_size(vec2(34.0, 34.0))
                                     .corner_radius(CornerRadius::same(17));
@@ -4077,8 +4310,7 @@ fn video_grid(ui: &mut Ui, videos: &[VideoCard], state: &mut YoutubeState, backe
                                     ui.close();
                                 }
                                 if card_menu_item(ui, crate::theme::icon::CHEVRON_DOWN, "Download").clicked() {
-                                    state.saved_toast = Some("Downloading video to Videos/yt-rs...".into());
-                                    backend.request(Req::YtDownload { video_id: card.video_id.clone(), title: card.title.clone() });
+                                    state.start_download(card.video_id.clone(), card.title.clone(), backend);
                                     ui.close();
                                 }
                                 if card_menu_item(ui, crate::theme::icon::CHEVRON_RIGHT, "Share").clicked() {
@@ -4960,11 +5192,23 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                 if let Some(plan) = state.plan.clone()
                     && !plan.videos.is_empty()
                 {
-                    let cur_q = plan.videos.get(state.active_quality_idx).map(|v| v.label.as_str()).unwrap_or("Auto");
+                    let cur_lbl = plan.videos.get(state.active_quality_idx).map(|v| v.label.as_str()).unwrap_or("Auto");
+                    let cur_q = if state.auto_quality { format!("Auto ({cur_lbl})") } else { cur_lbl.to_owned() };
                     ui.menu_button(format!("⚙  Quality ({cur_q})"), |ui| {
+                        let auto_lbl = format!("Auto ({cur_lbl})");
+                        if ui.selectable_label(state.auto_quality, auto_lbl).clicked() {
+                            state.auto_quality = true;
+                            let target = state.auto_target_height();
+                            state.active_quality_idx = plan.pick_quality_index(target);
+                            let new_lbl = plan.videos.get(state.active_quality_idx).map(|v| v.label.as_str()).unwrap_or("Auto");
+                            state.show_osd(format!("Quality: Auto ({new_lbl})"), ui.ctx().input(|i| i.time));
+                            state.start_current_plan(pos);
+                            ui.close();
+                        }
                         for (i, v) in plan.videos.iter().enumerate() {
                             let lbl = format!("{} ({})", v.label, v.codec.label());
-                            if ui.selectable_label(i == state.active_quality_idx, lbl).clicked() {
+                            if ui.selectable_label(!state.auto_quality && i == state.active_quality_idx, lbl).clicked() {
+                                state.auto_quality = false;
                                 state.active_quality_idx = i;
                                 state.preferred_height = v.quality_tier();
                                 state.show_osd(format!("Quality: {}", v.label), ui.ctx().input(|i| i.time));
@@ -4989,8 +5233,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                 }
                 ui.separator();
                 if ui.button("⬇  Download Short").clicked() {
-                    state.saved_toast = Some("Downloading Short to Videos/yt-rs...".into());
-                    backend.request(Req::YtDownload { video_id: current.video_id.clone(), title: current.title.clone() });
+                    state.start_download(current.video_id.clone(), current.title.clone(), backend);
                     ui.close();
                 }
                 if ui.button("↗  Open in full Watch page").clicked() {
@@ -5521,6 +5764,34 @@ fn skeleton_rows(ui: &mut Ui, count: usize, thumb_size: Vec2) {
     }
 }
 
+/// Bounded LRU cache of remote YouTube image URIs so `egui_extras` never leaks RAM/VRAM
+/// during long infinite-scroll browsing sessions.
+fn track_remote_image(ctx: &egui::Context, url: &str) {
+    use std::collections::VecDeque;
+    use std::sync::{Mutex, OnceLock};
+    const MAX_IMAGES: usize = 220;
+    if !url.starts_with("http") {
+        return;
+    }
+    static LRU: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
+    let lock = LRU.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_IMAGES + 8)));
+    let Ok(mut q) = lock.lock() else { return };
+    if let Some(pos) = q.iter().position(|u| u == url) {
+        if pos + 1 != q.len()
+            && let Some(u) = q.remove(pos)
+        {
+            q.push_back(u);
+        }
+        return;
+    }
+    q.push_back(url.to_owned());
+    while q.len() > MAX_IMAGES {
+        if let Some(oldest) = q.pop_front() {
+            ctx.forget_image(&oldest);
+        }
+    }
+}
+
 /// Paint a remote image with CSS `object-fit: cover` (center-cropped, never stretched).
 /// Fixes 16:9 YouTube thumbnails rendered inside 9:16 Shorts cards or cover slots.
 fn paint_cover_image(ui: &Ui, url: &str, rect: Rect, radius: f32) {
@@ -5529,6 +5800,7 @@ fn paint_cover_image(ui: &Ui, url: &str, rect: Rect, radius: f32) {
     if url.is_empty() {
         return;
     }
+    track_remote_image(ui.ctx(), url);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::from_uri(url).load_for_size(ui.ctx(), rect.size()) {
         let tex_ar = (texture.size.x / texture.size.y.max(1.0)).max(0.01);
         let dst_ar = (rect.width() / rect.height().max(1.0)).max(0.01);
@@ -6099,12 +6371,13 @@ fn show_watch_settings_panel(ui: &mut Ui, vid_rect: Rect, state: &mut YoutubeSta
                 if nav_row(ui, "⏱", "Playback speed", &sp_val) {
                     state.settings_menu = SettingsMenu::Speed;
                 }
-                let q_val = state
+                let cur_q_lbl = state
                     .plan
                     .as_ref()
                     .and_then(|p| p.videos.get(state.active_quality_idx))
                     .map(|v| v.label.clone())
                     .unwrap_or_else(|| "Auto".into());
+                let q_val = if state.auto_quality { format!("Auto ({cur_q_lbl})") } else { cur_q_lbl };
                 if nav_row(ui, "≡", "Quality", &q_val) {
                     state.settings_menu = SettingsMenu::Quality;
                 }
@@ -6196,9 +6469,21 @@ fn show_watch_settings_panel(ui: &mut Ui, vid_rect: Rect, state: &mut YoutubeSta
             }
             egui::ScrollArea::vertical().id_salt("yt-settings-quality").show(ui, |ui| {
                 if let Some(plan) = state.plan.clone() {
+                    let cur_lbl = plan.videos.get(state.active_quality_idx).map(|v| v.label.as_str()).unwrap_or("Auto");
+                    let auto_lbl = format!("Auto ({cur_lbl})");
+                    if check_row(ui, &auto_lbl, state.auto_quality) {
+                        state.auto_quality = true;
+                        let target = state.auto_target_height();
+                        state.active_quality_idx = plan.pick_quality_index(target);
+                        let new_lbl = plan.videos.get(state.active_quality_idx).map(|v| v.label.as_str()).unwrap_or("Auto");
+                        state.show_osd(format!("Quality: Auto ({new_lbl})"), now);
+                        state.start_current_plan(pos);
+                        state.settings_menu = SettingsMenu::Closed;
+                    }
                     for (i, v) in plan.videos.iter().enumerate() {
                         let lbl = format!("{} ({})", v.label, v.codec.label());
-                        if check_row(ui, &lbl, i == state.active_quality_idx) {
+                        if check_row(ui, &lbl, !state.auto_quality && i == state.active_quality_idx) {
+                            state.auto_quality = false;
                             state.active_quality_idx = i;
                             state.preferred_height = v.quality_tier();
                             state.show_osd(format!("Quality: {}", v.label), now);
@@ -6535,17 +6820,19 @@ fn open_local_path(path: &std::path::Path) {
     let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
-/// Dedicated YouTube Downloads tab: live streaming download progress bars + saved offline videos.
-pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
+/// Dedicated YouTube Downloads tab: live streaming download progress bars (with speed, ETA,
+/// cancel/retry), in-app offline playback, and saved offline videos with device deletion.
+pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend) -> YtNav {
     let mut nav = YtNav::None;
-    let dl_dir = directories::UserDirs::new()
-        .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
-        .unwrap_or_else(|| std::path::PathBuf::from("."))
-        .join("yt-rs");
+    let dl_dir = crate::yt::downloads_dir();
+    if state.downloads_dirty {
+        state.refresh_saved_downloads();
+    }
 
     ui.horizontal(|ui| {
         ui.label(RichText::new("Downloads").size(24.0).strong().color(Color32::WHITE));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
             let open_btn = egui::Button::new(RichText::new("Open folder").size(13.0).color(Color32::WHITE))
                 .fill(Color32::from_white_alpha(20))
                 .corner_radius(CornerRadius::same(16))
@@ -6554,13 +6841,35 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
                 let _ = std::fs::create_dir_all(&dl_dir);
                 open_local_path(&dl_dir);
             }
+            let ref_btn = egui::Button::new(RichText::new("Refresh").size(13.0).color(Color32::WHITE))
+                .fill(Color32::from_white_alpha(16))
+                .corner_radius(CornerRadius::same(16))
+                .min_size(vec2(82.0, 32.0));
+            if ui.add(ref_btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                state.refresh_saved_downloads();
+            }
+            if state.downloads.iter().any(|d| d.done) {
+                let clr_btn = egui::Button::new(RichText::new("Clear finished").size(12.5).color(Color32::from_gray(215)))
+                    .fill(Color32::from_white_alpha(14))
+                    .corner_radius(CornerRadius::same(16))
+                    .min_size(vec2(106.0, 32.0));
+                if ui.add(clr_btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    state.downloads.retain(|d| !d.done);
+                }
+            }
         });
     });
     ui.add_space(4.0);
     ui.label(RichText::new(format!("Saved to {}", dl_dir.display())).size(12.5).color(Color32::from_gray(155)));
     ui.add_space(16.0);
 
-    // 1. Active & recent session downloads with real-time progress bar
+    // 1. Active & recent session downloads with real-time progress bar, speed, ETA, cancel, retry, delete
+    let mut to_cancel: Option<String> = None;
+    let mut to_retry: Option<(String, String)> = None;
+    let mut to_dismiss: Option<String> = None;
+    let mut to_delete_path: Option<std::path::PathBuf> = None;
+    let mut to_play_offline: Option<(std::path::PathBuf, String, Option<String>)> = None;
+
     if !state.downloads.is_empty() {
         ui.label(RichText::new("Active & recent").size(15.5).strong().color(Color32::WHITE));
         ui.add_space(8.0);
@@ -6568,7 +6877,7 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
             let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", task.video_id);
             let frac = match task.total {
                 Some(t) if t > 0 => (task.downloaded as f32 / t as f32).clamp(0.0, 1.0),
-                _ => if task.done { 1.0 } else { 0.0 },
+                _ => if task.done && task.error.is_none() { 1.0 } else { 0.0 },
             };
             egui::Frame::new()
                 .fill(Color32::from_white_alpha(12))
@@ -6582,50 +6891,81 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
                         ui.add_space(12.0);
                         ui.vertical(|ui| {
                             ui.label(RichText::new(&task.title).size(14.0).strong().color(Color32::WHITE));
-                            ui.add_space(6.0);
-                            if task.done {
-                                let size_str = fmt_bytes(task.downloaded);
-                                ui.label(RichText::new(format!("Completed • {size_str}")).size(12.5).color(Color32::from_rgb(100, 220, 130)));
-                            } else {
-                                let pct = (frac * 100.0).round() as u32;
-                                let detail = match task.total {
-                                    Some(t) if t > 0 => format!("Downloading {pct}%  •  {} / {}", fmt_bytes(task.downloaded), fmt_bytes(t)),
-                                    _ => format!("Downloading  •  {}", fmt_bytes(task.downloaded)),
-                                };
-                                ui.label(RichText::new(detail).size(12.5).color(Color32::from_gray(205)));
-                                ui.add_space(4.0);
-                                let bar_w = (ui.available_width() - 16.0).clamp(160.0, 420.0);
-                                let (bar_r, _) = ui.allocate_exact_size(vec2(bar_w, 6.0), Sense::hover());
-                                ui.painter().rect_filled(bar_r, CornerRadius::same(3), Color32::from_white_alpha(28));
-                                let fill_r = Rect::from_min_size(bar_r.min, vec2(bar_r.width() * frac, bar_r.height()));
-                                ui.painter().rect_filled(fill_r, CornerRadius::same(3), Color32::from_rgb(62, 166, 255));
-                            }
-                            if let Some(p) = &task.path
-                                && task.done
-                            {
+                            ui.add_space(5.0);
+                            if let Some(err) = &task.error {
+                                ui.label(RichText::new(format!("{} • {err}", task.stage)).size(12.5).color(Color32::from_rgb(255, 130, 130)));
                                 ui.add_space(6.0);
                                 ui.horizontal(|ui| {
                                     if ui
-                                        .add(
-                                            egui::Button::new(RichText::new("Play file").size(12.0).color(Color32::BLACK))
-                                                .fill(Color32::WHITE)
-                                                .corner_radius(CornerRadius::same(14)),
-                                        )
+                                        .add(egui::Button::new(RichText::new("Retry").size(12.0).strong().color(Color32::BLACK)).fill(Color32::WHITE).corner_radius(CornerRadius::same(14)))
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
-                                        open_local_path(std::path::Path::new(p));
+                                        to_retry = Some((task.video_id.clone(), task.title.clone()));
                                     }
                                     if ui
-                                        .add(
-                                            egui::Button::new(RichText::new("Open on YouTube").size(12.0).color(Color32::WHITE))
-                                                .fill(Color32::from_white_alpha(22))
-                                                .corner_radius(CornerRadius::same(14)),
-                                        )
+                                        .add(egui::Button::new(RichText::new("Dismiss").size(12.0).color(Color32::from_gray(215))).fill(Color32::from_white_alpha(18)).corner_radius(CornerRadius::same(14)))
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
                                     {
-                                        nav = YtNav::Watch(task.video_id.clone());
+                                        to_dismiss = Some(task.video_id.clone());
+                                    }
+                                });
+                            } else if task.done {
+                                let size_str = fmt_bytes(task.downloaded);
+                                ui.label(RichText::new(format!("Completed • {size_str}")).size(12.5).color(Color32::from_rgb(100, 220, 130)));
+                                if let Some(p) = &task.path {
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .add(egui::Button::new(RichText::new("Play").size(12.0).strong().color(Color32::BLACK)).fill(Color32::WHITE).corner_radius(CornerRadius::same(14)))
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            to_play_offline = Some((std::path::PathBuf::from(p), task.title.clone(), Some(task.video_id.clone())));
+                                        }
+                                        if ui
+                                            .add(egui::Button::new(RichText::new("External").size(12.0).color(Color32::WHITE)).fill(Color32::from_white_alpha(20)).corner_radius(CornerRadius::same(14)))
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            open_local_path(std::path::Path::new(p));
+                                        }
+                                        if ui
+                                            .add(egui::Button::new(RichText::new("Delete").size(12.0).color(Color32::from_rgb(255, 130, 130))).fill(Color32::from_white_alpha(16)).corner_radius(CornerRadius::same(14)))
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .clicked()
+                                        {
+                                            to_delete_path = Some(std::path::PathBuf::from(p));
+                                        }
+                                    });
+                                }
+                            } else {
+                                let pct = (frac * 100.0).round() as u32;
+                                let speed_str = if task.speed_bps > 0 { format!("  •  {}/s", fmt_bytes(task.speed_bps)) } else { String::new() };
+                                let eta_str = match (task.total, task.speed_bps) {
+                                    (Some(t), sp) if t > task.downloaded && sp > 0 => format!("  •  {} left", fmt_secs((t - task.downloaded) as f64 / sp as f64)),
+                                    _ => String::new(),
+                                };
+                                let detail = match task.total {
+                                    Some(t) if t > 0 => format!("{}  {pct}%  •  {} / {}{speed_str}{eta_str}", task.stage, fmt_bytes(task.downloaded), fmt_bytes(t)),
+                                    _ => format!("{}  •  {}{speed_str}", task.stage, fmt_bytes(task.downloaded)),
+                                };
+                                ui.label(RichText::new(detail).size(12.5).color(Color32::from_gray(205)));
+                                ui.add_space(4.0);
+                                ui.horizontal(|ui| {
+                                    let bar_w = (ui.available_width() - 96.0).clamp(140.0, 420.0);
+                                    let (bar_r, _) = ui.allocate_exact_size(vec2(bar_w, 6.0), Sense::hover());
+                                    ui.painter().rect_filled(bar_r, CornerRadius::same(3), Color32::from_white_alpha(28));
+                                    let fill_r = Rect::from_min_size(bar_r.min, vec2(bar_r.width() * frac, bar_r.height()));
+                                    ui.painter().rect_filled(fill_r, CornerRadius::same(3), Color32::from_rgb(62, 166, 255));
+                                    ui.add_space(10.0);
+                                    if ui
+                                        .add(egui::Button::new(RichText::new("Cancel").size(11.5).color(Color32::from_rgb(255, 140, 140))).fill(Color32::from_white_alpha(16)).corner_radius(CornerRadius::same(12)))
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        to_cancel = Some(task.video_id.clone());
                                     }
                                 });
                             }
@@ -6637,28 +6977,17 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
         ui.add_space(12.0);
     }
 
-    // 2. Saved offline files on disk in ~/Videos/yt-rs
-    let mut files: Vec<(std::path::PathBuf, String, u64)> = std::fs::read_dir(&dl_dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| {
-            let p = e.path();
-            if !p.is_file() {
-                return None;
-            }
-            let name = p.file_name()?.to_string_lossy().into_owned();
-            let size = e.metadata().ok().map(|m| m.len()).unwrap_or(0);
-            Some((p, name, size))
-        })
-        .collect();
-    files.sort_by_key(|a| a.1.to_lowercase());
-
-    ui.label(RichText::new(format!("Saved videos ({})", files.len())).size(15.5).strong().color(Color32::WHITE));
+    // 2. Saved offline files on disk in ~/Videos/yt-rs (cached, with thumbnails + device deletion)
+    let total_saved_bytes: u64 = state.cached_downloads.iter().map(|f| f.size).sum();
+    let saved_header = if state.cached_downloads.is_empty() {
+        "Saved videos (0)".to_owned()
+    } else {
+        format!("Saved videos ({} • {})", state.cached_downloads.len(), fmt_bytes(total_saved_bytes))
+    };
+    ui.label(RichText::new(saved_header).size(15.5).strong().color(Color32::WHITE));
     ui.add_space(8.0);
 
-    if files.is_empty() && state.downloads.is_empty() {
+    if state.cached_downloads.is_empty() && state.downloads.is_empty() {
         ui.add_space(32.0);
         ui.vertical_centered(|ui| {
             ui.label(RichText::new("No downloads yet").size(17.0).strong().color(Color32::from_gray(220)));
@@ -6670,16 +6999,26 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
             );
         });
     } else {
-        for (path, name, size) in files {
+        for item in &state.cached_downloads {
             egui::Frame::new()
                 .fill(Color32::from_white_alpha(10))
                 .corner_radius(CornerRadius::same(10))
-                .inner_margin(egui::Margin::symmetric(14, 10))
+                .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
+                        if let Some(vid) = &item.video_id {
+                            let thumb = format!("https://i.ytimg.com/vi/{vid}/mqdefault.jpg");
+                            let (tr, tresp) = ui.allocate_exact_size(vec2(112.0, 63.0), Sense::click());
+                            paint_cover_image(ui, &thumb, tr, 6.0);
+                            if tresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                to_play_offline = Some((item.path.clone(), item.title.clone(), item.video_id.clone()));
+                            }
+                            ui.add_space(12.0);
+                        }
                         ui.vertical(|ui| {
-                            ui.label(RichText::new(&name).size(13.5).strong().color(Color32::from_gray(240)));
-                            ui.label(RichText::new(fmt_bytes(size)).size(12.0).color(Color32::from_gray(160)));
+                            ui.label(RichText::new(&item.title).size(13.8).strong().color(Color32::from_gray(242)));
+                            ui.add_space(2.0);
+                            ui.label(RichText::new(format!("{}  •  {}", fmt_bytes(item.size), item.file_name)).size(12.0).color(Color32::from_gray(155)));
                         });
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
@@ -6689,11 +7028,23 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
                                         .fill(Color32::from_white_alpha(16))
                                         .corner_radius(CornerRadius::same(14)),
                                 )
+                                .on_hover_text("Remove video from device")
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                let _ = std::fs::remove_file(&path);
-                                state.saved_toast = Some("Deleted downloaded video".into());
+                                to_delete_path = Some(item.path.clone());
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("External").size(12.0).color(Color32::WHITE))
+                                        .fill(Color32::from_white_alpha(18))
+                                        .corner_radius(CornerRadius::same(14)),
+                                )
+                                .on_hover_text("Open in system player")
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                open_local_path(&item.path);
                             }
                             if ui
                                 .add(
@@ -6701,10 +7052,11 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
                                         .fill(Color32::WHITE)
                                         .corner_radius(CornerRadius::same(14)),
                                 )
+                                .on_hover_text("Play offline inside YouTube")
                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 .clicked()
                             {
-                                open_local_path(&path);
+                                to_play_offline = Some((item.path.clone(), item.title.clone(), item.video_id.clone()));
                             }
                         });
                     });
@@ -6712,5 +7064,25 @@ pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
             ui.add_space(6.0);
         }
     }
+
+    if let Some(vid) = to_cancel {
+        backend.cancel_yt_download(&vid);
+        state.saved_toast = Some("Cancelling download...".into());
+    }
+    if let Some((vid, title)) = to_retry {
+        state.start_download(vid, title, backend);
+    }
+    if let Some(vid) = to_dismiss {
+        state.downloads.retain(|d| d.video_id != vid);
+    }
+    if let Some(path) = to_delete_path {
+        state.delete_downloaded_file(&path);
+    }
+    if let Some((path, title, vid)) = to_play_offline
+        && let Some(key) = state.play_offline_file(&path, title, vid)
+    {
+        nav = YtNav::Watch(key);
+    }
+
     nav
 }

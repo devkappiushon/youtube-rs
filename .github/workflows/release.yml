@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build-linux:
-    name: Build Linux (x86_64)
+    name: Build Linux (AppImage, deb, tar.gz)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -26,32 +26,42 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libmpv-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
-            libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm
+            libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm libfuse2t64
       - name: Build release
         run: cargo build --release --locked
-      - name: Package tarball
+      - name: Package tar.gz, .deb, and .AppImage
         run: |
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
           mkdir -p dist/youtube-rs-linux-x86_64
           cp target/release/youtube-rs dist/youtube-rs-linux-x86_64/
-          cp assets/icon/icon.png dist/youtube-rs-linux-x86_64/youtube-rs.png 2>/dev/null || true
+          cp packaging/linux/youtube-rs.desktop dist/youtube-rs-linux-x86_64/
+          cp packaging/linux/com.manish0467.youtube-rs.metainfo.xml dist/youtube-rs-linux-x86_64/
+          cp assets/icon/icon.png dist/youtube-rs-linux-x86_64/youtube-rs.png
           cp LICENSE dist/youtube-rs-linux-x86_64/ 2>/dev/null || true
           tar -C dist -czf youtube-rs-linux-x86_64.tar.gz youtube-rs-linux-x86_64
+
+          bash packaging/linux/make-deb.sh "$VER"
+          bash packaging/linux/make-appimage.sh
       - uses: actions/upload-artifact@v4
         with:
           name: youtube-rs-linux-x86_64
-          path: youtube-rs-linux-x86_64.tar.gz
+          path: |
+            youtube-rs-linux-x86_64.tar.gz
+            youtube-rs-linux-x86_64.deb
+            youtube-rs-linux-x86_64.AppImage
 
   build-windows:
-    name: Build Windows (x86_64 + bundled libmpv-2.dll)
+    name: Build Windows (NSIS .exe Installer + Portable ZIP)
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Fetch libmpv SDK
+      - name: Fetch libmpv SDK & NSIS
         shell: pwsh
         run: |
-          choco install nasm -y
+          choco install nasm nsis -y
           $mpvDir = Join-Path $env:RUNNER_TEMP "libmpv"
           New-Item -ItemType Directory -Force -Path $mpvDir | Out-Null
           $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
@@ -78,22 +88,31 @@ jobs:
           echo "MPV_LIB_DIR=$mpvDir" >> $env:GITHUB_ENV
       - name: Build release
         run: cargo build --release --locked
-      - name: Package portable ZIP (exe + libmpv-2.dll)
+      - name: Package Portable ZIP + NSIS Installer (.exe)
         shell: pwsh
         run: |
-          $pkg = "dist\youtube-rs-windows-x86_64"
-          New-Item -ItemType Directory -Force -Path $pkg | Out-Null
-          Copy-Item "target\release\youtube-rs.exe" $pkg
-          Copy-Item "$env:MPV_LIB_DIR\libmpv-2.dll" $pkg
-          if (Test-Path "LICENSE") { Copy-Item "LICENSE" $pkg }
-          Compress-Archive -Path "$pkg\*" -DestinationPath "youtube-rs-windows-x86_64.zip" -Force
+          $tag = "${{ inputs.tag || github.ref_name }}"
+          $ver = $tag -replace '^v', ''
+          $stage = "dist\stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target\release\youtube-rs.exe" $stage
+          Copy-Item "$env:MPV_LIB_DIR\libmpv-2.dll" $stage
+          if (Test-Path "LICENSE") { Copy-Item "LICENSE" $stage }
+          Compress-Archive -Path "$stage\*" -DestinationPath "youtube-rs-windows-x86_64.zip" -Force
+
+          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) { $makensis = "makensis.exe" }
+          & $makensis "/DVERSION=$ver" "/DSTAGE_DIR=..\..\dist\stage" "packaging\windows\installer.nsi"
+          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         with:
           name: youtube-rs-windows-x86_64
-          path: youtube-rs-windows-x86_64.zip
+          path: |
+            youtube-rs-setup-x86_64.exe
+            youtube-rs-windows-x86_64.zip
 
   build-macos:
-    name: Build macOS (Apple Silicon + bundled libmpv)
+    name: Build macOS (Apple Silicon .dmg + .zip)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v5
@@ -105,36 +124,17 @@ jobs:
           echo "MPV_LIB_DIR=$(brew --prefix mpv)/lib" >> "$GITHUB_ENV"
       - name: Build release
         run: cargo build --release --locked
-      - name: Package YouTube.app with bundled libmpv dylibs
+      - name: Package YouTube.app into .dmg and .zip
         run: |
-          APP="dist/YouTube.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
-          cp target/release/youtube-rs "$APP/Contents/MacOS/youtube-rs"
-          cp assets/icon/icon.icns "$APP/Contents/Resources/icon.icns" 2>/dev/null || true
-          cat > "$APP/Contents/Info.plist" << 'EOF'
-          <?xml version="1.0" encoding="UTF-8"?>
-          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-          <plist version="1.0">
-          <dict>
-            <key>CFBundleName</key><string>YouTube</string>
-            <key>CFBundleDisplayName</key><string>YouTube</string>
-            <key>CFBundleIdentifier</key><string>com.manish0467.youtube-rs</string>
-            <key>CFBundleExecutable</key><string>youtube-rs</string>
-            <key>CFBundleIconFile</key><string>icon.icns</string>
-            <key>CFBundlePackageType</key><string>APPL</string>
-            <key>NSHighResolutionCapable</key><true/>
-          </dict>
-          </plist>
-          EOF
-          dylibbundler -od -b \
-            -x "$APP/Contents/MacOS/youtube-rs" \
-            -d "$APP/Contents/Frameworks" \
-            -p "@executable_path/../Frameworks/"
-          ditto -c -k --sequesterRsrc --keepParent "$APP" youtube-rs-macos-arm64.zip
+          TAG="${{ inputs.tag || github.ref_name }}"
+          VER="${TAG#v}"
+          bash packaging/macos/make-dmg.sh "$VER"
       - uses: actions/upload-artifact@v4
         with:
           name: youtube-rs-macos-arm64
-          path: youtube-rs-macos-arm64.zip
+          path: |
+            youtube-rs-macos-arm64.dmg
+            youtube-rs-macos-arm64.zip
 
   publish:
     name: Publish GitHub Release

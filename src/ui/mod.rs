@@ -2547,8 +2547,25 @@ impl eframe::App for App {
         let show_corner_mini = !watching_yt || (matches!(self.page, Page::YouTube(YtPage::Watch(_))) && self.yt.watch_scrolled_past);
         if show_corner_mini {
             let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
-            if let youtube::YtNav::Watch(id) = youtube::show_mini_player(&ctx, &mut self.yt, use_gl) {
-                self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(id))));
+            match youtube::show_mini_player(&ctx, &mut self.yt, use_gl) {
+                youtube::YtNav::Watch(id) => {
+                    self.yt.watch_scrolled_past = false;
+                    self.yt.scroll_to_top = true;
+                    if !matches!(&self.page, Page::YouTube(YtPage::Watch(cur)) if cur == &id) {
+                        self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(id))));
+                    }
+                }
+                youtube::YtNav::ToggleFullscreen => {
+                    self.yt.watch_scrolled_past = false;
+                    self.yt.scroll_to_top = true;
+                    if let Some(id) = self.yt.active_video_id.clone()
+                        && !matches!(&self.page, Page::YouTube(YtPage::Watch(cur)) if cur == &id)
+                    {
+                        self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(id))));
+                    }
+                    self.set_fullscreen(&ctx, true);
+                }
+                _ => {}
             }
         }
         self.yt.finish_hover_frame(&ctx, &self.backend);

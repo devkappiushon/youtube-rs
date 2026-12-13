@@ -199,7 +199,7 @@ pub enum Req {
     YtSaveToPlaylist { playlist_id: String, video_id: String },
     YtCreatePlaylist { title: String, video_id: String },
     YtReportWatch { video_id: String, position_secs: f64 },
-    YtDownload { video_id: String, title: String },
+    YtDownload { video_id: String, title: String, max_height: u32 },
 }
 
 impl Req {
@@ -725,7 +725,10 @@ pub enum Resp {
         title: String,
         downloaded: u64,
         total: Option<u64>,
+        speed_bps: u64,
+        stage: String,
         done: bool,
+        error: Option<String>,
         path: Option<String>,
     },
     YtDownloaded { path: String },
@@ -1330,6 +1333,8 @@ pub struct Backend {
     clean: Arc<std::sync::atomic::AtomicBool>,
     /// YouTube Incognito mode: sends YouTube browse/search/watch requests unauthenticated.
     yt_incognito: Arc<std::sync::atomic::AtomicBool>,
+    /// Video IDs whose active YouTube download has been cancelled by the user.
+    cancel_downloads: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     /// The visionOS player's file URLs were refused past 1 MiB this session (YouTube
     /// wants a PO token for them on this network): songs play from its HLS segments.
     visionos_hls: Arc<std::sync::atomic::AtomicBool>,
@@ -1369,7 +1374,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), yt_incognito: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), yt_incognito: Default::default(), cancel_downloads: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -1697,6 +1702,247 @@ impl Backend {
 
     pub fn set_yt_incognito(&self, on: bool) {
         self.yt_incognito.store(on, Ordering::Relaxed);
+    }
+
+    pub fn cancel_yt_download(&self, video_id: &str) {
+        if let Ok(mut set) = self.cancel_downloads.lock() {
+            set.insert(video_id.to_owned());
+        }
+    }
+
+    fn is_download_cancelled(&self, video_id: &str) -> bool {
+        self.cancel_downloads.lock().is_ok_and(|set| set.contains(video_id))
+    }
+
+    async fn run_yt_download(&self, api: &ytmapi::Api, me: bool, video_id: &str, title: &str, max_height: u32) -> anyhow::Result<String> {
+        use std::io::Write;
+        let dir = yt::downloads_dir();
+        std::fs::create_dir_all(&dir)?;
+        let safe: String = title
+            .chars()
+            .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' })
+            .take(80)
+            .collect();
+        let safe = safe.trim();
+        let name = if safe.is_empty() { video_id } else { safe };
+
+        let send_prog = |downloaded: u64, total: Option<u64>, speed_bps: u64, stage: &str, done: bool, path: Option<String>| {
+            let _ = self.tx.send(Resp::YtDownloadProgress {
+                video_id: video_id.to_owned(),
+                title: title.to_owned(),
+                downloaded,
+                total,
+                speed_bps,
+                stage: stage.to_owned(),
+                done,
+                error: None,
+                path,
+            });
+            (self.wake)();
+        };
+
+        send_prog(0, None, 0, "Resolving streams...", false, None);
+        let visitor = api.visitor_data(false).await.unwrap_or_default();
+        let plan = match innertube::playback_plan(&self.http(), video_id, &visitor).await {
+            Ok(p) => p,
+            Err(first_err) => {
+                let web_res = if me {
+                    match api
+                        .call_web("player", serde_json::json!({ "videoId": video_id, "contentCheckOk": true, "racyCheckOk": true }), true)
+                        .await
+                    {
+                        Ok(r) => innertube::extract_playback_plan(&r, video_id),
+                        Err(e) => Err(e),
+                    }
+                } else {
+                    Err(first_err)
+                };
+                match web_res {
+                    Ok(p) => p,
+                    Err(_) => {
+                        let cookie = api.account().map(|s| s.cookie.clone()).unwrap_or_default();
+                        crate::ytdlp::playback_plan(&self.http(), &self.data_dir, &cookie, video_id).await?
+                    }
+                }
+            }
+        };
+        if plan.is_live {
+            anyhow::bail!("Live streams cannot be downloaded");
+        }
+        let vid_idx = plan.pick_quality_index(max_height);
+        let vid_fmt = plan.videos.get(vid_idx).ok_or_else(|| anyhow::anyhow!("No downloadable video format found"))?;
+        let aud_url = plan.best_audio.as_ref().map(|a| a.url.as_str());
+
+        let video_part = dir.join(format!("{name}.{video_id}.video.part"));
+        let audio_part = dir.join(format!("{name}.{video_id}.audio.part"));
+        let out_part = dir.join(format!("{name}.mp4.part"));
+        let cleanup = || {
+            let _ = std::fs::remove_file(&video_part);
+            let _ = std::fs::remove_file(&audio_part);
+            let _ = std::fs::remove_file(&out_part);
+        };
+
+        // 1. Stream video track to `.video.part`
+        let mut v_resp = self
+            .http()
+            .get(&vid_fmt.url)
+            .header("User-Agent", innertube::UA)
+            .timeout(std::time::Duration::from_secs(600))
+            .send()
+            .await?
+            .error_for_status()?;
+        let v_total = v_resp.content_length();
+
+        let mut a_resp_opt = if let Some(au) = aud_url {
+            match self
+                .http()
+                .get(au)
+                .header("User-Agent", innertube::UA)
+                .timeout(std::time::Duration::from_secs(600))
+                .send()
+                .await
+                .and_then(reqwest::Response::error_for_status)
+            {
+                Ok(r) => Some(r),
+                Err(e) => {
+                    log::warn!("audio download open failed ({e:#}); continuing with video stream");
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        let a_total = a_resp_opt.as_ref().and_then(reqwest::Response::content_length);
+        let combined_total = match (v_total, a_total) {
+            (Some(v), Some(a)) => Some(v + a),
+            (Some(v), None) => Some(v),
+            _ => None,
+        };
+
+        let start_t = std::time::Instant::now();
+        let mut downloaded: u64 = 0;
+        let mut last_sent: u64 = 0;
+
+        let mut v_file = std::fs::File::create(&video_part)?;
+        while let Some(chunk) = v_resp.chunk().await? {
+            if self.is_download_cancelled(video_id) {
+                drop(v_file);
+                cleanup();
+                anyhow::bail!("Cancelled");
+            }
+            v_file.write_all(&chunk)?;
+            downloaded += chunk.len() as u64;
+            if downloaded.saturating_sub(last_sent) >= 131_072 {
+                last_sent = downloaded;
+                let elapsed = start_t.elapsed().as_secs_f64().max(0.05);
+                let speed = (downloaded as f64 / elapsed) as u64;
+                send_prog(downloaded, combined_total, speed, &format!("Downloading video ({})", vid_fmt.label), false, None);
+            }
+        }
+        v_file.flush()?;
+        drop(v_file);
+
+        // 2. Stream audio track to `.audio.part`
+        let has_audio = if let Some(ref mut a_resp) = a_resp_opt {
+            let mut a_file = std::fs::File::create(&audio_part)?;
+            while let Some(chunk) = a_resp.chunk().await? {
+                if self.is_download_cancelled(video_id) {
+                    drop(a_file);
+                    cleanup();
+                    anyhow::bail!("Cancelled");
+                }
+                a_file.write_all(&chunk)?;
+                downloaded += chunk.len() as u64;
+                if downloaded.saturating_sub(last_sent) >= 131_072 {
+                    last_sent = downloaded;
+                    let elapsed = start_t.elapsed().as_secs_f64().max(0.05);
+                    let speed = (downloaded as f64 / elapsed) as u64;
+                    send_prog(downloaded, combined_total, speed, "Downloading audio...", false, None);
+                }
+            }
+            a_file.flush()?;
+            true
+        } else {
+            false
+        };
+
+        if self.is_download_cancelled(video_id) {
+            cleanup();
+            anyhow::bail!("Cancelled");
+        }
+
+        // 3. Mux video + audio via ffmpeg into a playable `.mp4` (or `.mkv` fallback)
+        let mut final_path = dir.join(format!("{name}.mp4"));
+        if has_audio {
+            send_prog(downloaded, combined_total.or(Some(downloaded)), 0, "Muxing audio & video...", false, None);
+            let vp = video_part.clone();
+            let ap = audio_part.clone();
+            let op = out_part.clone();
+            let mkv_part = dir.join(format!("{name}.mkv.part"));
+            let mkv_final = dir.join(format!("{name}.mkv"));
+            let mux_res = tokio::task::spawn_blocking(move || -> anyhow::Result<std::path::PathBuf> {
+                let run_ff = |args: &[&std::ffi::OsStr]| -> bool {
+                    let mut cmd = std::process::Command::new("ffmpeg");
+                    #[cfg(windows)]
+                    {
+                        use std::os::windows::process::CommandExt;
+                        cmd.creation_flags(0x0800_0000);
+                    }
+                    cmd.args(args)
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .status()
+                        .is_ok_and(|s| s.success())
+                };
+                // Try fast stream-copy into MP4 first, then AAC audio transcode into MP4, then MKV copy.
+                let y = std::ffi::OsStr::new("-y");
+                let i_flag = std::ffi::OsStr::new("-i");
+                let c_flag = std::ffi::OsStr::new("-c");
+                let copy = std::ffi::OsStr::new("copy");
+                let movflags = std::ffi::OsStr::new("-movflags");
+                let faststart = std::ffi::OsStr::new("+faststart");
+                if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), c_flag, copy, movflags, faststart, op.as_os_str()]) {
+                    return Ok(op);
+                }
+                let cv = std::ffi::OsStr::new("-c:v");
+                let ca = std::ffi::OsStr::new("-c:a");
+                let aac = std::ffi::OsStr::new("aac");
+                if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), cv, copy, ca, aac, movflags, faststart, op.as_os_str()]) {
+                    return Ok(op);
+                }
+                if run_ff(&[y, i_flag, vp.as_os_str(), i_flag, ap.as_os_str(), c_flag, copy, mkv_part.as_os_str()]) {
+                    return Ok(mkv_part);
+                }
+                anyhow::bail!("ffmpeg mux failed or ffmpeg not installed")
+            })
+            .await?;
+
+            match mux_res {
+                Ok(produced) => {
+                    if produced.to_string_lossy().ends_with(".mkv.part") {
+                        final_path = mkv_final;
+                    }
+                    std::fs::rename(&produced, &final_path)?;
+                    let _ = std::fs::remove_file(&video_part);
+                    let _ = std::fs::remove_file(&audio_part);
+                }
+                Err(e) => {
+                    log::warn!("mux fallback ({e:#}); saving video track directly");
+                    std::fs::rename(&video_part, &final_path)?;
+                    let _ = std::fs::remove_file(&audio_part);
+                }
+            }
+        } else {
+            std::fs::rename(&video_part, &final_path)?;
+        }
+
+        let final_size = std::fs::metadata(&final_path).map(|m| m.len()).unwrap_or(downloaded);
+        if let Some(fname) = final_path.file_name().and_then(|s| s.to_str()) {
+            yt::record_download_meta(&dir, fname, video_id, title);
+        }
+        let path_str = final_path.display().to_string();
+        send_prog(final_size, Some(final_size), 0, "Completed", true, Some(path_str.clone()));
+        Ok(path_str)
     }
 
     /// `epoch`: the sign-in and channel `req` was asked as, taken when it was sent.
@@ -2263,73 +2509,29 @@ impl Backend {
                 Req::YtNotifications => Resp::YtNotifications(yt::notifications(api).await?),
                 Req::YtLiveChat(tok) => Resp::YtLiveChat(yt::live_chat(api, &tok, me).await?),
                 Req::YtLiveChatReplay { continuation, offset_ms } => Resp::YtLiveChat(yt::live_chat_replay(api, &continuation, offset_ms, me).await?),
-                Req::YtDownload { video_id, title } => {
-                    use std::io::Write;
-                    let dir = directories::UserDirs::new()
-                        .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
-                        .unwrap_or_else(|| self.data_dir.join("videos"))
-                        .join("yt-rs");
-                    std::fs::create_dir_all(&dir)?;
-                    let safe: String = title
-                        .chars()
-                        .map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '-' | '_') { c } else { '_' })
-                        .take(80)
-                        .collect();
-                    let safe = safe.trim();
-                    let name = if safe.is_empty() { video_id.as_str() } else { safe };
-                    let out_path = dir.join(format!("{name}.mp4"));
-                    let _ = self.tx.send(Resp::YtDownloadProgress {
-                        video_id: video_id.clone(),
-                        title: title.clone(),
-                        downloaded: 0,
-                        total: None,
-                        done: false,
-                        path: None,
-                    });
-                    (self.wake)();
-                    let visitor = api.visitor_data(false).await.unwrap_or_default();
-                    let plan = innertube::playback_plan(&self.http(), &video_id, &visitor).await?;
-                    let vid = plan.pick_quality_index(1080);
-                    let url = plan.videos.get(vid).map(|v| v.url.clone()).ok_or_else(|| anyhow::anyhow!("no downloadable video format"))?;
-                    let mut resp = self
-                        .http()
-                        .get(&url)
-                        .header("User-Agent", innertube::UA)
-                        .timeout(std::time::Duration::from_secs(600))
-                        .send()
-                        .await?
-                        .error_for_status()?;
-                    let total = resp.content_length();
-                    let mut file = std::fs::File::create(&out_path)?;
-                    let mut downloaded: u64 = 0;
-                    let mut last_sent: u64 = 0;
-                    while let Some(chunk) = resp.chunk().await? {
-                        file.write_all(&chunk)?;
-                        downloaded += chunk.len() as u64;
-                        if downloaded.saturating_sub(last_sent) >= 131_072 {
-                            last_sent = downloaded;
+                Req::YtDownload { video_id, title, max_height } => {
+                    if let Ok(mut set) = self.cancel_downloads.lock() {
+                        set.remove(&video_id);
+                    }
+                    match self.run_yt_download(api, me, &video_id, &title, max_height).await {
+                        Ok(path_str) => Resp::YtDownloaded { path: path_str },
+                        Err(e) => {
+                            let msg = format!("{e:#}");
                             let _ = self.tx.send(Resp::YtDownloadProgress {
                                 video_id: video_id.clone(),
                                 title: title.clone(),
-                                downloaded,
-                                total,
-                                done: false,
+                                downloaded: 0,
+                                total: None,
+                                speed_bps: 0,
+                                stage: if msg == "Cancelled" { "Cancelled".into() } else { "Failed".into() },
+                                done: true,
+                                error: Some(msg),
                                 path: None,
                             });
                             (self.wake)();
+                            return Ok(None);
                         }
                     }
-                    file.flush()?;
-                    let path_str = out_path.display().to_string();
-                    let _ = self.tx.send(Resp::YtDownloadProgress {
-                        video_id: video_id.clone(),
-                        title: title.clone(),
-                        downloaded,
-                        total: total.or(Some(downloaded)),
-                        done: true,
-                        path: Some(path_str.clone()),
-                    });
-                    Resp::YtDownloaded { path: path_str }
                 }
                 Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, yt_me).await?)),
                 Req::YtComments { video_id, continuation, append } => {

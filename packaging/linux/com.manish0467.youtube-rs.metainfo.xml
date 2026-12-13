@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.manish0467.youtube-rs</id>
+  <name>youtube-rs</name>
+  <summary>Native Rust desktop client for YouTube and YouTube Music</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-only</project_license>
+  <description>
+    <p>youtube-rs is a fast, native desktop client for YouTube and YouTube Music built in Rust with egui and libmpv.</p>
+    <p>Features 4K60 AV1/VP9/H.264 playback, Shorts, Live Chat, interactive comments, SponsorBlock, Return YouTube Dislike, muxed offline downloads, draggable PiP, and instant switching to YouTube Music.</p>
+  </description>
+  <launchable type="desktop-id">youtube-rs.desktop</launchable>
+  <url type="homepage">https://github.com/manish0467/youtube-rs</url>
+  <content_rating type="oars-1.1" />
+  <releases>
+    <release version="0.5.0-beta.1" date="2026-12-13" />
+  </releases>
+</component>

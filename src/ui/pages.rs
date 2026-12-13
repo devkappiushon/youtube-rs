@@ -116,7 +116,9 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
-    if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
+    if std::mem::take(&mut app.yt.scroll_to_top) {
+        area = area.vertical_scroll_offset(0.0);
+    } else if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
     let out = area.show(ui, |ui| {
@@ -136,8 +138,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::YouTube(yt_page) => {
                 let nav = match yt_page {
                     super::YtPage::Home => {
-                        let feed = app.yt.home.clone();
-                        super::youtube::show_feed(ui, "YouTube", &feed, &mut app.yt, &app.backend)
+                        let feed = std::mem::take(&mut app.yt.home);
+                        let nav = super::youtube::show_feed(ui, "YouTube", &feed, &mut app.yt, &app.backend);
+                        app.yt.home = feed;
+                        nav
                     }
                     super::YtPage::Shorts => {
                         let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
@@ -149,8 +153,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                             ui.label("Sign in with Google in Settings › Account to see your Subscriptions.");
                             super::youtube::YtNav::None
                         } else {
-                            let feed = app.yt.subs.clone();
-                            super::youtube::show_feed(ui, "Subscriptions", &feed, &mut app.yt, &app.backend)
+                            let feed = std::mem::take(&mut app.yt.subs);
+                            let nav = super::youtube::show_feed(ui, "Subscriptions", &feed, &mut app.yt, &app.backend);
+                            app.yt.subs = feed;
+                            nav
                         }
                     }
                     super::YtPage::History => {
@@ -171,27 +177,23 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                             super::youtube::show_playlists(ui, &app.yt)
                         }
                     }
-                    super::YtPage::Playlist(_) => {
-                        let detail = app.yt.playlist_detail.clone();
-                        super::youtube::show_playlist_detail(
-                            ui,
-                            &detail,
-                            &mut app.yt.playlist_filter,
-                            app.yt.loading_feed,
-                            "Playlist",
-                            Color32::from_rgb(38, 42, 52),
-                        )
-                    }
+                    super::YtPage::Playlist(_) => super::youtube::show_playlist_detail(
+                        ui,
+                        &app.yt.playlist_detail,
+                        &mut app.yt.playlist_filter,
+                        app.yt.loading_feed,
+                        "Playlist",
+                        Color32::from_rgb(38, 42, 52),
+                    ),
                     super::YtPage::WatchLater => {
                         if !app.logged_in {
                             ui.heading("Watch later");
                             ui.label("Sign in with Google in Settings › Account to see your Watch later playlist.");
                             super::youtube::YtNav::None
                         } else {
-                            let detail = app.yt.watch_later.clone();
                             super::youtube::show_playlist_detail(
                                 ui,
-                                &detail,
+                                &app.yt.watch_later,
                                 &mut app.yt.playlist_filter,
                                 app.yt.loading_feed,
                                 "Watch later",
@@ -205,10 +207,9 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                             ui.label("Sign in with Google in Settings › Account to see your Liked videos.");
                             super::youtube::YtNav::None
                         } else {
-                            let detail = app.yt.liked_videos.clone();
                             super::youtube::show_playlist_detail(
                                 ui,
-                                &detail,
+                                &app.yt.liked_videos,
                                 &mut app.yt.playlist_filter,
                                 app.yt.loading_feed,
                                 "Liked videos",
@@ -217,15 +218,17 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                         }
                     }
                     super::YtPage::Search(q) => {
-                        let feed = app.yt.search.clone();
-                        super::youtube::show_search(ui, q, &feed, &mut app.yt, &app.backend)
+                        let feed = std::mem::take(&mut app.yt.search);
+                        let nav = super::youtube::show_search(ui, q, &feed, &mut app.yt, &app.backend);
+                        app.yt.search = feed;
+                        nav
                     }
                     super::YtPage::Watch(_) => {
                         let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
                         super::youtube::show_watch(ui, &mut app.yt, &app.backend, use_gl)
                     }
                     super::YtPage::Channel(_) => super::youtube::show_channel(ui, &mut app.yt, &app.backend),
-                    super::YtPage::Downloads => super::youtube::show_downloads(ui, &mut app.yt),
+                    super::YtPage::Downloads => super::youtube::show_downloads(ui, &mut app.yt, &app.backend),
                     super::YtPage::Settings => {
                         super::yt_settings::show_yt_settings(app, ui);
                         super::youtube::YtNav::None
@@ -2655,7 +2658,9 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
 fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
-    if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
+    if std::mem::take(&mut app.yt.scroll_to_top) {
+        area = area.vertical_scroll_offset(0.0);
+    } else if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
     let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
