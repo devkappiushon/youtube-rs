@@ -1763,7 +1763,7 @@ impl Backend {
                 match web_res {
                     Ok(p) => p,
                     Err(_) => {
-                        let cookie = api.account().map(|s| s.cookie.clone()).unwrap_or_default();
+                        let cookie = if me { api.account().map(|s| s.cookie.clone()).unwrap_or_default() } else { String::new() };
                         crate::ytdlp::playback_plan(&self.http(), &self.data_dir, &cookie, video_id).await?
                     }
                 }
@@ -1785,15 +1785,16 @@ impl Backend {
             let _ = std::fs::remove_file(&out_part);
         };
 
-        // 1. Stream video track to `.video.part`
+        // 1. Stream video track to `.video.part` (strip signed googlevideo URL from any error logs)
         let mut v_resp = self
             .http()
             .get(&vid_fmt.url)
             .header("User-Agent", innertube::UA)
             .timeout(std::time::Duration::from_secs(600))
             .send()
-            .await?
-            .error_for_status()?;
+            .await
+            .and_then(reqwest::Response::error_for_status)
+            .map_err(reqwest::Error::without_url)?;
         let v_total = v_resp.content_length();
 
         let mut a_resp_opt = if let Some(au) = aud_url {
@@ -1805,6 +1806,7 @@ impl Backend {
                 .send()
                 .await
                 .and_then(reqwest::Response::error_for_status)
+                .map_err(reqwest::Error::without_url)
             {
                 Ok(r) => Some(r),
                 Err(e) => {
@@ -2522,13 +2524,13 @@ impl Backend {
                     Resp::YtSearch { query, page, append }
                 }
                 Req::YtNotifications => Resp::YtNotifications(yt::notifications(api).await?),
-                Req::YtLiveChat(tok) => Resp::YtLiveChat(yt::live_chat(api, &tok, me).await?),
-                Req::YtLiveChatReplay { continuation, offset_ms } => Resp::YtLiveChat(yt::live_chat_replay(api, &continuation, offset_ms, me).await?),
+                Req::YtLiveChat(tok) => Resp::YtLiveChat(yt::live_chat(api, &tok, yt_me).await?),
+                Req::YtLiveChatReplay { continuation, offset_ms } => Resp::YtLiveChat(yt::live_chat_replay(api, &continuation, offset_ms, yt_me).await?),
                 Req::YtDownload { video_id, title, max_height } => {
                     if let Ok(mut set) = self.cancel_downloads.lock() {
                         set.remove(&video_id);
                     }
-                    match self.run_yt_download(api, me, &video_id, &title, max_height).await {
+                    match self.run_yt_download(api, yt_me, &video_id, &title, max_height).await {
                         Ok(path_str) => Resp::YtDownloaded { path: path_str },
                         Err(e) => {
                             let msg = format!("{e:#}");
@@ -2557,15 +2559,15 @@ impl Backend {
                 }
                 Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, yt_me).await?)),
                 Req::YtComments { video_id, continuation, append } => {
-                    let page = yt::comments(api, &continuation, me).await?;
+                    let page = yt::comments(api, &continuation, yt_me).await?;
                     Resp::YtComments { video_id, page, append }
                 }
                 Req::YtCommentReplies { comment_id, continuation, append } => {
-                    let page = yt::comments(api, &continuation, me).await?;
+                    let page = yt::comments(api, &continuation, yt_me).await?;
                     Resp::YtCommentReplies { comment_id, page, append }
                 }
                 Req::YtCommentAction(action) => {
-                    if me {
+                    if yt_me {
                         let _ = yt::comment_action(api, &action).await;
                     }
                     return Ok(None);
@@ -2575,7 +2577,7 @@ impl Backend {
                     let plan = match innertube::playback_plan(&self.http(), &video_id, &visitor).await {
                         Ok(p) => p,
                         Err(first_err) => {
-                            let web_attempt = if me {
+                            let web_attempt = if yt_me {
                                 log::warn!("anonymous playback_plan failed for {video_id} ({first_err:#}); trying authenticated WEB player");
                                 match api
                                     .call_web(
@@ -2599,7 +2601,7 @@ impl Backend {
                                 Ok(p) => p,
                                 Err(web_err) => {
                                     log::warn!("InnerTube playback_plan failed for {video_id} ({web_err:#}); falling back to yt-dlp");
-                                    let cookie = api.account().map(|s| s.cookie.clone()).unwrap_or_default();
+                                    let cookie = if yt_me { api.account().map(|s| s.cookie.clone()).unwrap_or_default() } else { String::new() };
                                     crate::ytdlp::playback_plan(&self.http(), &self.data_dir, &cookie, &video_id).await?
                                 }
                             }
@@ -2614,7 +2616,7 @@ impl Backend {
                 }
                 Req::YtChannel { id, params, continuation } => {
                     let append = continuation.is_some();
-                    let data = yt::channel(api, &id, params.as_deref(), continuation.as_deref(), me).await?;
+                    let data = yt::channel(api, &id, params.as_deref(), continuation.as_deref(), yt_me).await?;
                     Resp::YtChannel { data: Box::new(data), append }
                 }
                 Req::YtSubscribe { channel_id, on } => {

@@ -628,6 +628,23 @@ fn settle_window_system() {
     let _ = WAYLAND.set((wayland, wayland && !x11));
 }
 
+/// Strip query strings from any URLs in crash messages so signed stream URLs or tokens
+/// can never leak into `crash.log` when users share bug reports.
+fn sanitize_crash_text(text: &str) -> String {
+    text.split_whitespace()
+        .map(|tok| {
+            if (tok.starts_with("http://") || tok.starts_with("https://"))
+                && let Some((base, _)) = tok.split_once('?')
+            {
+                format!("{base}?<redacted>")
+            } else {
+                tok.to_owned()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// Write panic diagnostics to `<data_dir>/crash.log` so beta/production users can share
 /// actionable crash reports across Windows, macOS, and Linux.
 fn install_panic_hook() {
@@ -645,6 +662,7 @@ fn install_panic_hook() {
             .copied()
             .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
             .unwrap_or("<non-string panic>");
+        let clean_payload = sanitize_crash_text(payload);
         let bt = std::backtrace::Backtrace::capture();
         let report = format!(
             "=== youtube-rs {} crash ({}/{}) ===\nthread: {}\nlocation: {}\nmessage: {}\nbacktrace:\n{}\n\n",
@@ -653,7 +671,7 @@ fn install_panic_hook() {
             std::env::consts::ARCH,
             thread_name,
             loc,
-            payload,
+            clean_payload,
             bt,
         );
         log::error!("{report}");
