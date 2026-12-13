@@ -2785,7 +2785,8 @@ impl eframe::App for App {
             } else {
                 full_side - (full_side - shell::rail_w(self)) * collapse
             };
-            if !watch_overlay_sidebar {
+            #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
+            let side_left = if !watch_overlay_sidebar {
                 let side = egui::Panel::left("nav").resizable(false)
                     .exact_size(side_w)
                     .frame(side_frame)
@@ -2807,9 +2808,11 @@ impl eframe::App for App {
                 } else {
                     shell::sidebar_resize_settle(self, &ctx);
                 }
+                side.response.rect.left()
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
-            }
+                screen.left()
+            };
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
@@ -2876,8 +2879,8 @@ impl eframe::App for App {
                     shell::top_bar(self, &mut row)
                 });
             #[cfg(target_os = "macos")]
-            {
-                let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
+            if !watch_overlay_sidebar {
+                let open_right = side_left + full_side - f32::from(side_frame.outer_margin.right);
                 let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
                 shell::macos_sidebar_button(self, ui, r);
             }
