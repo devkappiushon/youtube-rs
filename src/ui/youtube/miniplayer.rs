@@ -31,7 +31,7 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                 let _ = player.toggle_pause();
             } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::M) {
                 let _ = player.set_muted(!state.status.muted);
-            } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::I) {
+            } else if no_mod && (i.consume_key(egui::Modifiers::NONE, egui::Key::I) || i.consume_key(egui::Modifiers::NONE, egui::Key::P)) {
                 nav = YtNav::Watch(vid_id.clone());
             } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::F) {
                 nav = YtNav::ToggleFullscreen;

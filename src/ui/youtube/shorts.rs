@@ -582,7 +582,17 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                                                     ui.label(RichText::new(&c.published).size(11.2).color(Color32::from_gray(150)));
                                                 }
                                             });
-                                            ui.add(egui::Label::new(RichText::new(&c.text).size(12.8).color(Color32::from_gray(240))).wrap());
+                                            if !c.text.is_empty() {
+                                                ui.add(egui::Label::new(RichText::new(&c.text).size(12.8).color(Color32::from_gray(240))).wrap());
+                                            }
+                                            if let Some(att_url) = &c.attachment_url {
+                                                ui.add_space(5.0);
+                                                let (att_r, att_resp) = ui.allocate_exact_size(vec2(180.0, 114.0), Sense::click());
+                                                paint_cover_image(ui, att_url, att_r, 8.0);
+                                                if att_resp.on_hover_text("Open attachment").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                                    ui.ctx().open_url(egui::OpenUrl::new_tab(att_url.clone()));
+                                                }
+                                            }
                                             ui.add_space(4.0);
                                             ui.horizontal(|ui| {
                                                 ui.spacing_mut().item_spacing.x = 6.0;

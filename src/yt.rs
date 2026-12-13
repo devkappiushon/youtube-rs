@@ -168,6 +168,7 @@ pub struct YtComment {
     pub avatar: Option<String>,
     pub published: String,
     pub text: String,
+    pub attachment_url: Option<String>,
     pub likes: String,
     pub likes_liked: String,
     pub replies: String,
@@ -204,6 +205,7 @@ pub struct WatchData {
     pub disliked: bool,
     pub chapters: Vec<Chapter>,
     pub up_next: Vec<VideoCard>,
+    pub up_next_continuation: Option<String>,
     pub comments_token: Option<String>,
     pub live_chat_token: Option<String>,
     pub is_live: bool,
@@ -598,6 +600,12 @@ pub async fn live_chat_replay(api: &Api, continuation: &str, offset_ms: u64, aut
 pub async fn watch(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<WatchData> {
     let resp = api.call_web("next", json!({ "videoId": video_id }), auth).await?;
     Ok(parse_watch(&resp, video_id))
+}
+
+/// Fetch the next page of Watch "Up Next" recommendations via `next` continuation.
+pub async fn up_next(api: &Api, continuation: &str, auth: bool) -> anyhow::Result<FeedPage> {
+    let resp = api.call_web("next", json!({ "continuation": continuation }), auth).await?;
+    Ok(parse_feed(&resp))
 }
 
 pub async fn comments(api: &Api, continuation: &str, auth: bool) -> anyhow::Result<YtCommentsPage> {
@@ -1324,6 +1332,7 @@ pub fn parse_watch(root: &Value, video_id: &str) -> WatchData {
     seen.insert(video_id.to_owned());
     walk_feed(&two_col["secondaryResults"], &mut up_next_feed, &mut seen, true);
     data.up_next = up_next_feed.videos;
+    data.up_next_continuation = up_next_feed.continuation;
 
     // Chapters from engagementPanels (macroMarkersListItemRenderer / chapterRenderer).
     walk_chapters(&root["engagementPanels"], &mut data.chapters);
@@ -1514,6 +1523,60 @@ fn comment_token_of(cir: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// Recursively scan a comment attachment JSON subtree for a GIF or image URL,
+/// skipping tiny custom emojis (<= 32px) so only actual media attachments match.
+fn scan_media_url(v: &Value) -> Option<String> {
+    match v {
+        Value::Array(arr) => arr.iter().rev().find_map(scan_media_url),
+        Value::Object(map) => {
+            if let Some(url) = map.get("url").and_then(Value::as_str)
+                && (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//"))
+            {
+                let w = map.get("width").and_then(Value::as_u64).unwrap_or(100);
+                let is_emoji = url.contains("/emoji/") || url.contains("youtube.com/s/gaming/emoji") || w <= 32;
+                if !is_emoji {
+                    return Some(if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() });
+                }
+            }
+            for key in ["gif", "image", "sources", "thumbnails", "backstageImageRenderer", "imageAttachment", "gifAttachment", "commentAttachment", "attachment", "element", "type", "imageType"] {
+                if let Some(child) = map.get(key)
+                    && let Some(u) = scan_media_url(child)
+                {
+                    return Some(u);
+                }
+            }
+            map.values().find_map(scan_media_url)
+        }
+        _ => None,
+    }
+}
+
+fn extract_comment_attachment(vm: &Value, e: &Value, muts: &[Value]) -> Option<String> {
+    for candidate in [
+        &e["properties"]["content"]["attachmentRuns"],
+        &e["attachment"],
+        &e["imageAttachment"],
+        &e["gifAttachment"],
+        &e["properties"]["attachment"],
+        &vm["attachment"],
+    ] {
+        if !candidate.is_null()
+            && let Some(url) = scan_media_url(candidate)
+        {
+            return Some(url);
+        }
+    }
+    for key_field in ["attachmentKey", "commentSurfaceKey", "sharedKey"] {
+        if let Some(k) = vm[key_field].as_str()
+            && let Some(m) = muts.iter().find(|m| m["entityKey"] == k)
+            && let Some(url) = scan_media_url(&m["payload"])
+        {
+            return Some(url);
+        }
+    }
+    None
+}
+
 fn parse_comment_vm(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<YtComment> {
     let vm = if vm["commentKey"].is_null() && !vm["commentViewModel"].is_null() {
         &vm["commentViewModel"]
@@ -1523,7 +1586,8 @@ fn parse_comment_vm(vm: &Value, muts: &[Value], replies_token: Option<String>) -
     let by_key = |k: &Value| k.as_str().and_then(|key| muts.iter().find(|m| m["entityKey"] == key)).map(|m| &m["payload"]);
     let e = &by_key(&vm["commentKey"])?["commentEntityPayload"];
     let body = e["properties"]["content"]["content"].as_str().unwrap_or_default().to_owned();
-    if body.is_empty() {
+    let attachment_url = extract_comment_attachment(vm, e, muts);
+    if body.is_empty() && attachment_url.is_none() {
         return None;
     }
     let state = by_key(&vm["toolbarStateKey"]).map(|t| &t["engagementToolbarStateEntityPayload"]);
@@ -1547,6 +1611,7 @@ fn parse_comment_vm(vm: &Value, muts: &[Value], replies_token: Option<String>) -
         avatar,
         published,
         text: body,
+        attachment_url,
         likes,
         likes_liked,
         replies,
@@ -1589,13 +1654,15 @@ pub fn parse_comments(root: &Value) -> YtCommentsPage {
                         out.comments.push(c);
                     } else if let Some(cr) = thr["comment"].get("commentRenderer") {
                         let body = text(&cr["contentText"]);
-                        if !body.is_empty() {
+                        let attachment_url = scan_media_url(&cr["attachment"]);
+                        if !body.is_empty() || attachment_url.is_some() {
                             out.comments.push(YtComment {
                                 id: cr["commentId"].as_str().unwrap_or_default().to_owned(),
                                 author: text(&cr["authorText"]),
                                 avatar: best_thumb(&cr["authorThumbnail"]),
                                 published: text(&cr["publishedTimeText"]),
                                 text: body,
+                                attachment_url,
                                 likes: text(&cr["voteCount"]),
                                 replies: text(&rep_r["viewReplies"]["buttonRenderer"]["text"]),
                                 replies_token,

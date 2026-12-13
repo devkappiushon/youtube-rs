@@ -145,6 +145,7 @@ pub struct YoutubeState {
     pub watch: Option<WatchData>,
     pub comments: YtCommentsPage,
     pub comments_loading: bool,
+    pub up_next_loading: bool,
     pub comments_requested_for: Option<String>,
     pub comment_replies: std::collections::HashMap<String, YtCommentsPage>,
     pub open_replies: std::collections::HashSet<String>,
@@ -343,6 +344,7 @@ impl Default for YoutubeState {
             watch: None,
             comments: YtCommentsPage::default(),
             comments_loading: false,
+            up_next_loading: false,
             comments_requested_for: None,
             comment_replies: std::collections::HashMap::new(),
             open_replies: std::collections::HashSet::new(),
@@ -446,6 +448,7 @@ impl YoutubeState {
         self.watch = None;
         self.comments = YtCommentsPage::default();
         self.comments_loading = false;
+        self.up_next_loading = false;
         self.comments_requested_for = None;
         self.comment_replies.clear();
         self.open_replies.clear();
@@ -940,6 +943,20 @@ impl YoutubeState {
                         self.comments.continuation = page.continuation.clone();
                     } else {
                         self.comments = page.clone();
+                    }
+                }
+                true
+            }
+            Resp::YtUpNext { video_id, page } => {
+                if self.active_video_id.as_deref() == Some(video_id.as_str()) {
+                    self.up_next_loading = false;
+                    if let Some(w) = &mut self.watch {
+                        for v in &page.videos {
+                            if v.video_id != *video_id && !w.up_next.iter().any(|e| e.video_id == v.video_id) {
+                                w.up_next.push(v.clone());
+                            }
+                        }
+                        w.up_next_continuation = page.continuation.clone();
                     }
                 }
                 true

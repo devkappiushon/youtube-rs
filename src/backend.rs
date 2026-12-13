@@ -188,6 +188,7 @@ pub enum Req {
     YtLiveChatReplay { continuation: String, offset_ms: u64 },
     YtWatch(String),
     YtComments { video_id: String, continuation: String, append: bool },
+    YtUpNext { video_id: String, continuation: String },
     YtCommentReplies { comment_id: String, continuation: String, append: bool },
     YtCommentAction(String),
     YtPlaybackPlan(String),
@@ -274,7 +275,7 @@ impl Req {
             Req::YtSearch { .. } => "YouTube Search",
             Req::YtNotifications => "Notifications",
             Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } => "Live chat",
-            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) => "Watch",
+            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtUpNext { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) => "Watch",
             Req::YtChannel { .. } => "Channel",
             Req::YtSubscribe { .. } => "Subscribe",
             Req::YtRate { .. } => "Rate video",
@@ -288,7 +289,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } | Req::YtDislikes(_) | Req::YtReportWatch { .. } | Req::YtGuide | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) | Req::YtDeArrow(_))
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } | Req::YtDislikes(_) | Req::YtReportWatch { .. } | Req::YtGuide | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtUpNext { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) | Req::YtDeArrow(_))
     }
 }
 
@@ -711,6 +712,7 @@ pub enum Resp {
     YtSearch { query: String, page: yt::FeedPage, append: bool },
     YtWatch(Box<yt::WatchData>),
     YtComments { video_id: String, page: yt::YtCommentsPage, append: bool },
+    YtUpNext { video_id: String, page: yt::FeedPage },
     YtCommentReplies { comment_id: String, page: yt::YtCommentsPage, append: bool },
     YtPlaybackPlan(Box<innertube::PlaybackPlan>),
     YtHoverPlan { video_id: String, plan: Box<innertube::PlaybackPlan> },
@@ -2561,6 +2563,10 @@ impl Backend {
                 Req::YtComments { video_id, continuation, append } => {
                     let page = yt::comments(api, &continuation, yt_me).await?;
                     Resp::YtComments { video_id, page, append }
+                }
+                Req::YtUpNext { video_id, continuation } => {
+                    let page = yt::up_next(api, &continuation, yt_me).await?;
+                    Resp::YtUpNext { video_id, page }
                 }
                 Req::YtCommentReplies { comment_id, continuation, append } => {
                     let page = yt::comments(api, &continuation, yt_me).await?;

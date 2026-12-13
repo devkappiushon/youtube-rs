@@ -177,64 +177,128 @@ pub fn show_shortcuts_modal(ctx: &egui::Context, state: &mut YoutubeState) {
     if !state.shortcuts_open {
         return;
     }
-    let mut open = true;
-    egui::Window::new("Keyboard shortcuts")
-        .id(egui::Id::unique("yt-shortcuts-modal"))
-        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
-        .collapsible(false)
-        .resizable(false)
-        .fixed_size(vec2(560.0, 420.0))
-        .open(&mut open)
+    let screen = ctx.content_rect();
+    let mut close = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+
+    // Dimmed backdrop scrim
+    egui::Area::new(egui::Id::unique("yt-shortcuts-scrim"))
+        .order(egui::Order::Foreground)
+        .fixed_pos(screen.min)
         .show(ctx, |ui| {
-            let row = |ui: &mut Ui, key: &str, desc: &str| {
-                ui.horizontal(|ui| {
-                    egui::Frame::new()
-                        .fill(Color32::from_white_alpha(22))
-                        .corner_radius(CornerRadius::same(5))
-                        .inner_margin(egui::Margin::symmetric(7, 3))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new(key).monospace().size(12.0).strong().color(Color32::WHITE));
-                        });
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(desc).size(13.0).color(Color32::from_gray(225)));
-                });
-                ui.add_space(4.0);
-            };
-
-            ui.columns(2, |cols| {
-                cols[0].label(RichText::new("Playback").size(14.5).strong().color(Color32::WHITE));
-                cols[0].add_space(6.0);
-                row(&mut cols[0], "Space / K", "Play / Pause");
-                row(&mut cols[0], "J / L", "Seek -10s / +10s");
-                row(&mut cols[0], "← / →", "Seek -5s / +5s");
-                row(&mut cols[0], "0 – 9", "Jump to 0% – 90%");
-                row(&mut cols[0], ", / .", "Frame step back / forward");
-                row(&mut cols[0], "< / >", "Speed down / up");
-                row(&mut cols[0], "X", "Toggle 2x / Normal speed");
-                row(&mut cols[0], "↑ / ↓", "Volume up / down 5%");
-                row(&mut cols[0], "M", "Mute / Unmute");
-                row(&mut cols[0], "C", "Toggle Captions (CC)");
-
-                cols[1].label(RichText::new("Navigation & Views").size(14.5).strong().color(Color32::WHITE));
-                cols[1].add_space(6.0);
-                row(&mut cols[1], "/", "Focus Search bar");
-                row(&mut cols[1], "Shift + ?", "Toggle this shortcuts menu");
-                row(&mut cols[1], "T", "Theater mode");
-                row(&mut cols[1], "F", "Fullscreen");
-                row(&mut cols[1], "P", "OS Always-on-Top PiP");
-                row(&mut cols[1], "I", "Corner Mini-Player");
-                row(&mut cols[1], "Shift + N / P", "Next / Previous in queue");
-                row(&mut cols[1], "Alt + ← / →", "Back / Forward");
-                row(&mut cols[1], "Ctrl + R / F5", "Refresh feed");
-                row(&mut cols[1], "Ctrl + B", "Toggle sidebar");
-                cols[1].add_space(6.0);
-                cols[1].label(RichText::new("Shorts").size(14.5).strong().color(Color32::WHITE));
-                cols[1].add_space(4.0);
-                row(&mut cols[1], "↑ / ↓ / Wheel", "Previous / Next Short");
-                row(&mut cols[1], "Space / M / C", "Pause / Mute / Comments");
-            });
+            let (r, resp) = ui.allocate_exact_size(screen.size(), Sense::click());
+            ui.painter().rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(155));
+            if resp.clicked() {
+                close = true;
+            }
         });
-    if !open {
+
+    let modal_w = 680.0_f32.min(screen.width() - 32.0);
+    let area_resp = egui::Area::new(egui::Id::unique("yt-shortcuts-modal"))
+        .order(egui::Order::Tooltip)
+        .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+        .show(ctx, |ui| {
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(24, 24, 27))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(28)))
+                .corner_radius(CornerRadius::same(16))
+                .shadow(egui::Shadow {
+                    offset: [0, 14],
+                    blur: 36,
+                    spread: 4,
+                    color: Color32::from_black_alpha(180),
+                })
+                .inner_margin(egui::Margin::symmetric(24, 20))
+                .show(ui, |ui| {
+                    ui.set_width(modal_w - 48.0);
+                    ui.set_max_width(modal_w - 48.0);
+
+                    // Header row
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("Keyboard shortcuts").size(18.0).strong().color(Color32::WHITE));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (xr, xresp) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::click());
+                            if xresp.hovered() {
+                                ui.painter().circle_filled(xr.center(), 15.0, Color32::from_white_alpha(24));
+                            }
+                            ui.painter().text(xr.center(), Align2::CENTER_CENTER, "✕", egui::FontId::proportional(14.0), Color32::from_gray(220));
+                            if xresp.on_hover_text("Close (Esc)").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                close = true;
+                            }
+                        });
+                    });
+                    ui.add_space(10.0);
+                    let (sep_r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(sep_r, CornerRadius::ZERO, Color32::from_white_alpha(20));
+                    ui.add_space(14.0);
+
+                    let section_hdr = |ui: &mut Ui, title: &str| {
+                        ui.label(RichText::new(title).size(11.0).strong().color(Color32::from_gray(145)));
+                        ui.add_space(6.0);
+                    };
+
+                    let row = |ui: &mut Ui, desc: &str, keys: &[&str]| {
+                        ui.horizontal(|ui| {
+                            ui.set_min_height(26.0);
+                            ui.label(RichText::new(desc).size(13.0).color(Color32::from_gray(225)));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 4.0;
+                                for (idx, k) in keys.iter().rev().enumerate() {
+                                    if idx > 0 {
+                                        ui.label(RichText::new("/").size(11.0).color(Color32::from_gray(120)));
+                                    }
+                                    egui::Frame::NONE
+                                        .fill(Color32::from_rgb(38, 38, 43))
+                                        .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(38)))
+                                        .corner_radius(CornerRadius::same(6))
+                                        .inner_margin(egui::Margin::symmetric(8, 3))
+                                        .show(ui, |ui| {
+                                            ui.label(RichText::new(*k).monospace().size(11.5).strong().color(Color32::from_gray(242)));
+                                        });
+                                }
+                            });
+                        });
+                        ui.add_space(3.0);
+                    };
+
+                    ui.columns(2, |cols| {
+                        // Left column: Playback
+                        cols[0].add_space(2.0);
+                        section_hdr(&mut cols[0], "PLAYBACK");
+                        row(&mut cols[0], "Play / Pause", &["Space", "K"]);
+                        row(&mut cols[0], "Seek -10s / +10s", &["J", "L"]);
+                        row(&mut cols[0], "Seek -5s / +5s", &["←", "→"]);
+                        row(&mut cols[0], "Jump to 0% – 90%", &["0 – 9"]);
+                        row(&mut cols[0], "Frame step", &[",", "."]);
+                        row(&mut cols[0], "Speed down / up", &["<", ">"]);
+                        row(&mut cols[0], "Toggle 2x speed", &["X"]);
+                        row(&mut cols[0], "Volume ±5%", &["↑", "↓"]);
+                        row(&mut cols[0], "Mute / Unmute", &["M"]);
+                        row(&mut cols[0], "Captions (CC)", &["C"]);
+
+                        // Right column: Navigation & Shorts
+                        cols[1].add_space(2.0);
+                        section_hdr(&mut cols[1], "NAVIGATION & VIEWS");
+                        row(&mut cols[1], "Focus search", &["/"]);
+                        row(&mut cols[1], "Shortcuts menu", &["Shift + ?"]);
+                        row(&mut cols[1], "Theater mode", &["T"]);
+                        row(&mut cols[1], "Fullscreen", &["F"]);
+                        row(&mut cols[1], "Miniplayer (PiP)", &["I", "P"]);
+                        row(&mut cols[1], "Always-on-top window", &["Alt + P"]);
+                        row(&mut cols[1], "Next / Prev queue", &["Shift + N", "P"]);
+                        row(&mut cols[1], "Back / Forward", &["Alt + ←", "→"]);
+                        row(&mut cols[1], "Refresh page", &["Ctrl + R", "F5"]);
+                        row(&mut cols[1], "Toggle sidebar", &["Ctrl + B"]);
+
+                        cols[1].add_space(10.0);
+                        section_hdr(&mut cols[1], "SHORTS");
+                        row(&mut cols[1], "Previous / Next", &["↑", "↓"]);
+                        row(&mut cols[1], "Pause / Mute / Comments", &["Space", "M", "C"]);
+                    });
+                });
+        });
+
+    let _ = area_resp;
+    if close {
         state.shortcuts_open = false;
     }
 }

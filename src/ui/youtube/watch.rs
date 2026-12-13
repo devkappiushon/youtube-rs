@@ -121,7 +121,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 if i.key_pressed(egui::Key::F) {
                     *nav = YtNav::ToggleFullscreen;
                 }
-                if i.key_pressed(egui::Key::I) {
+                if i.key_pressed(egui::Key::I) || (!shift && !i.modifiers.alt && i.key_pressed(egui::Key::P)) {
                     *nav = YtNav::MiniPlayer;
                 }
                 if shift && i.key_pressed(egui::Key::N) {
@@ -129,7 +129,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
                 if shift && i.key_pressed(egui::Key::P) {
                     go_prev = true;
-                } else if !shift && i.key_pressed(egui::Key::P) {
+                } else if i.modifiers.alt && i.key_pressed(egui::Key::P) {
                     toggle_pip = true;
                 }
             });
@@ -1004,7 +1004,17 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                                     }
                                 });
                                 ui.add_space(2.0);
-                                render_description_line(ui, &c.text, state.player.as_ref());
+                                if !c.text.is_empty() {
+                                    render_description_line(ui, &c.text, state.player.as_ref());
+                                }
+                                if let Some(att_url) = &c.attachment_url {
+                                    ui.add_space(6.0);
+                                    let (att_r, att_resp) = ui.allocate_exact_size(vec2(220.0, 138.0), Sense::click());
+                                    paint_cover_image(ui, att_url, att_r, 10.0);
+                                    if att_resp.on_hover_text("Open attachment").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        ui.ctx().open_url(egui::OpenUrl::new_tab(att_url.clone()));
+                                    }
+                                }
                                 ui.add_space(6.0);
                                 // Interactive YouTube comment action bar: Thumbs Up + count, Thumbs Down
                                 ui.horizontal(|ui| {
@@ -1640,6 +1650,26 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     });
                 });
                 ui.add_space(8.0);
+            }
+            // Infinite Up Next scroll: automatically load more recommendations as user scrolls down
+            if let Some((vid_id, tok)) = state
+                .watch
+                .as_ref()
+                .and_then(|w| w.up_next_continuation.as_ref().map(|t| (w.video_id.clone(), t.clone())))
+            {
+                let (sentinel, _) = ui.allocate_exact_size(vec2(ui.available_width(), 24.0), Sense::hover());
+                if state.up_next_loading {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label(RichText::new("Loading more videos...").size(12.0).color(Color32::from_gray(160)));
+                    });
+                } else if ui.is_rect_visible(sentinel.expand(520.0)) {
+                    state.up_next_loading = true;
+                    backend.request(Req::YtUpNext {
+                        video_id: vid_id,
+                        continuation: tok,
+                    });
+                }
             }
         }
     };
