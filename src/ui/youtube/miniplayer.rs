@@ -12,6 +12,32 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
         return nav;
     }
     let Some(vid_id) = state.active_video_id.clone() else { return nav };
+
+    // Global PiP keyboard shortcuts (work whether cursor is inside or outside the PiP window)
+    if !ctx.egui_wants_keyboard_input()
+        && let Some(player) = &state.player
+    {
+        ctx.input_mut(|i| {
+            let no_mod = !i.modifiers.ctrl && !i.modifiers.command && !i.modifiers.alt;
+            if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowLeft) {
+                let _ = player.seek_rel(-5.0);
+            } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowRight) {
+                let _ = player.seek_rel(5.0);
+            } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::J) {
+                let _ = player.seek_rel(-10.0);
+            } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::L) {
+                let _ = player.seek_rel(10.0);
+            } else if no_mod && (i.consume_key(egui::Modifiers::NONE, egui::Key::K) || i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
+                let _ = player.toggle_pause();
+            } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::M) {
+                let _ = player.set_muted(!state.status.muted);
+            } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::I) {
+                nav = YtNav::Watch(vid_id.clone());
+            } else if no_mod && i.consume_key(egui::Modifiers::NONE, egui::Key::F) {
+                nav = YtNav::ToggleFullscreen;
+            }
+        });
+    }
     let card_w = 368.0_f32;
     let vid_h = 207.0_f32; // exact 16:9
     let status = state.status.clone();

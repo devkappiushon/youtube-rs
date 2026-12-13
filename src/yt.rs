@@ -763,6 +763,7 @@ fn continuation_token(v: &Value) -> Option<String> {
     v["continuationEndpoint"]["continuationCommand"]["token"]
         .as_str()
         .or_else(|| v["nextContinuationData"]["continuation"].as_str())
+        .or_else(|| v["button"]["buttonRenderer"]["command"]["continuationCommand"]["token"].as_str())
         .or_else(|| {
             v["continuationEndpoint"]["commandExecutorCommand"]["commands"]
                 .as_array()?
@@ -1134,7 +1135,7 @@ fn walk_history(v: &Value, out: &mut HistoryPage, seen: &mut std::collections::H
             if let Some(isr) = map.get("itemSectionRenderer") {
                 let header = text(&isr["header"]["itemSectionHeaderRenderer"]["title"]);
                 let mut feed = FeedPage::default();
-                walk_feed(&isr["contents"], &mut feed, seen);
+                walk_feed(&isr["contents"], &mut feed, seen, true);
                 if feed.continuation.is_some() {
                     out.continuation = feed.continuation;
                 }
@@ -1176,15 +1177,15 @@ fn walk_history(v: &Value, out: &mut HistoryPage, seen: &mut std::collections::H
 pub fn parse_feed(root: &Value) -> FeedPage {
     let mut page = FeedPage::default();
     let mut seen = std::collections::HashSet::new();
-    walk_feed(root, &mut page, &mut seen);
+    walk_feed(root, &mut page, &mut seen, true);
     page
 }
 
-fn walk_feed(v: &Value, out: &mut FeedPage, seen: &mut std::collections::HashSet<String>) {
+fn walk_feed(v: &Value, out: &mut FeedPage, seen: &mut std::collections::HashSet<String>, allow_continuation: bool) {
     match v {
         Value::Array(arr) => {
             for item in arr {
-                walk_feed(item, out, seen);
+                walk_feed(item, out, seen, allow_continuation);
             }
         }
         Value::Object(map) => {
@@ -1198,13 +1199,13 @@ fn walk_feed(v: &Value, out: &mut FeedPage, seen: &mut std::collections::HashSet
                 return;
             }
             if let Some(cont) = map.get("continuationItemRenderer") {
-                if let Some(tok) = continuation_token(cont) {
+                if allow_continuation && let Some(tok) = continuation_token(cont) {
                     out.continuation = Some(tok);
                 }
                 return;
             }
             if let Some(cont) = map.get("nextContinuationData") {
-                if let Some(tok) = cont["continuation"].as_str() {
+                if allow_continuation && let Some(tok) = cont["continuation"].as_str() {
                     out.continuation = Some(tok.to_owned());
                 }
                 return;
@@ -1243,8 +1244,13 @@ fn walk_feed(v: &Value, out: &mut FeedPage, seen: &mut std::collections::HashSet
                 }
                 return;
             }
-            for child in map.values() {
-                walk_feed(child, out, seen);
+            for (k, child) in map {
+                let child_allow = allow_continuation
+                    && !matches!(
+                        k.as_str(),
+                        "reelShelfRenderer" | "horizontalCardListRenderer" | "horizontalListRenderer" | "richShelfRenderer"
+                    );
+                walk_feed(child, out, seen, child_allow);
             }
         }
         _ => {}
@@ -1316,7 +1322,7 @@ pub fn parse_watch(root: &Value, video_id: &str) -> WatchData {
     let mut up_next_feed = FeedPage::default();
     let mut seen = std::collections::HashSet::new();
     seen.insert(video_id.to_owned());
-    walk_feed(&two_col["secondaryResults"], &mut up_next_feed, &mut seen);
+    walk_feed(&two_col["secondaryResults"], &mut up_next_feed, &mut seen, true);
     data.up_next = up_next_feed.videos;
 
     // Chapters from engagementPanels (macroMarkersListItemRenderer / chapterRenderer).

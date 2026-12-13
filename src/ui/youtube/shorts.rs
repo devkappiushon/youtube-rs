@@ -83,10 +83,12 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     let avail_w = ui.available_width();
     let avail_h = (ui.ctx().content_rect().height() - 108.0).clamp(440.0, 760.0);
     let vid_h = avail_h;
-    // Always reserve enough room on the right for BOTH the action column (70px)
-    // and the far-right Up/Down navigation arrows (56px) + gaps so they never collide.
-    let right_gutter = 160.0;
-    let max_vid_w = (avail_w - right_gutter - if is_slim { 220.0 } else { 20.0 }).max(240.0);
+    // Always reserve enough room on the right for the action column (70px),
+    // the far-right Up/Down navigation arrows (56px), and the Comments drawer when open
+    // so they never overlap or collide.
+    let comments_panel_w = 340.0_f32.min((avail_w * 0.36).max(260.0));
+    let right_gutter = 160.0 + if state.shorts_comments_open { comments_panel_w + 22.0 } else { 0.0 };
+    let max_vid_w = (avail_w - right_gutter - if is_slim && !state.shorts_comments_open { 220.0 } else { 20.0 }).max(240.0);
     let vid_w = (vid_h * aspect).clamp(240.0, max_vid_w);
 
     let full_rect = Rect::from_min_size(ui.cursor().min, vec2(avail_w, vid_h));
@@ -509,9 +511,11 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                 append: false,
             });
         }
-        let panel_w = 340.0_f32.min((full_rect.width() * 0.42).max(260.0));
+        let panel_w = comments_panel_w;
         let panel_h = (vid_h - 16.0).max(320.0);
-        let panel_pos = pos2((full_rect.right() - panel_w - 64.0).max(full_rect.left() + 8.0), full_rect.top() + 8.0);
+        let desired_x = vid_rect.right() + 84.0;
+        let max_x = (full_rect.right() - panel_w - 60.0).max(full_rect.left() + 8.0);
+        let panel_pos = pos2(desired_x.min(max_x), full_rect.top() + 8.0);
         egui::Area::new(egui::Id::unique("yt-shorts-comments-panel"))
             .order(egui::Order::Foreground)
             .fixed_pos(panel_pos)
@@ -611,15 +615,17 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                                 for a in acts {
                                     backend.request(Req::YtCommentAction(a));
                                 }
-                                if let Some(tok) = state.comments.continuation.clone()
-                                    && !state.comments_loading
-                                    && ui
-                                        .add(egui::Button::new(RichText::new("Show more comments").size(12.5).color(Color32::WHITE)).fill(Color32::from_white_alpha(20)).corner_radius(CornerRadius::same(14)))
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                {
-                                    state.comments_loading = true;
-                                    backend.request(Req::YtComments { video_id: vid_id.clone(), continuation: tok, append: true });
+                                if let Some(tok) = state.comments.continuation.clone() {
+                                    let (sentinel, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0), Sense::hover());
+                                    if state.comments_loading {
+                                        ui.horizontal(|ui| {
+                                            ui.spinner();
+                                            ui.label(RichText::new("Loading more...").size(12.0).color(Color32::from_gray(165)));
+                                        });
+                                    } else if ui.is_rect_visible(sentinel.expand(320.0)) {
+                                        state.comments_loading = true;
+                                        backend.request(Req::YtComments { video_id: vid_id.clone(), continuation: tok, append: true });
+                                    }
                                 }
                             }
                         });

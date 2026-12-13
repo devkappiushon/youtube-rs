@@ -289,7 +289,11 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                             super::YtPage::Playlists => app.backend.request(crate::backend::Req::YtPlaylists(Some(tok))),
                             super::YtPage::WatchLater => app.backend.request(crate::backend::Req::YtWatchLater(Some(tok))),
                             super::YtPage::LikedVideos => app.backend.request(crate::backend::Req::YtLikedVideos(Some(tok))),
-                            super::YtPage::Search(q) => app.backend.request(crate::backend::Req::YtSearch { query: q.clone(), params: None, continuation: Some(tok) }),
+                            super::YtPage::Search(q) => app.backend.request(crate::backend::Req::YtSearch {
+                        query: q.clone(),
+                        params: app.yt.search_filter.params().map(str::to_owned),
+                        continuation: Some(tok),
+                    }),
                             _ => {}
                         }
                     }
@@ -316,10 +320,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
-    // Automatic infinite scroll on all YouTube feeds (no manual "Load more" click needed).
+    // Automatic infinite scroll on all YouTube feeds (prefetch 1100px ahead for smooth scrolling).
     if let Page::YouTube(yt_page) = &page {
         let remaining = out.content_size.y - (out.state.clamped_offset().y + out.inner_rect.height());
-        if remaining < 700.0 && !app.yt.loading_feed {
+        if remaining < 1100.0 && !app.yt.loading_feed {
             let next_tok = match yt_page {
                 super::YtPage::Home => app.yt.home.continuation.clone(),
                 super::YtPage::Shorts => app.yt.shorts.continuation.clone(),
@@ -347,7 +351,11 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     super::YtPage::Playlist(id) => app.backend.request(crate::backend::Req::YtPlaylist { id: id.clone(), continuation: Some(tok) }),
                     super::YtPage::WatchLater => app.backend.request(crate::backend::Req::YtWatchLater(Some(tok))),
                     super::YtPage::LikedVideos => app.backend.request(crate::backend::Req::YtLikedVideos(Some(tok))),
-                    super::YtPage::Search(q) => app.backend.request(crate::backend::Req::YtSearch { query: q.clone(), params: None, continuation: Some(tok) }),
+                    super::YtPage::Search(q) => app.backend.request(crate::backend::Req::YtSearch {
+                        query: q.clone(),
+                        params: app.yt.search_filter.params().map(str::to_owned),
+                        continuation: Some(tok),
+                    }),
                     super::YtPage::Channel(id) => app.backend.request(crate::backend::Req::YtChannel { id: id.clone(), params: None, continuation: Some(tok) }),
                     super::YtPage::Watch(_) | super::YtPage::Downloads | super::YtPage::Settings => {}
                 }

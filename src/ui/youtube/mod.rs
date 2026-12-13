@@ -100,6 +100,9 @@ pub struct YoutubeState {
     pub os_pip: bool,
     pub pre_pip_size: Option<Vec2>,
     pub osd: Option<(String, f64)>,
+    pub volume_osd: Option<(u32, bool, f64)>,
+    pub last_mouse_pos: Option<egui::Pos2>,
+    pub last_mouse_move: f64,
     pub center_anim: Option<(bool, f64)>,
     pub seek_anim: Option<(i32, f64)>,
     pub live_chat_closed: bool,
@@ -295,6 +298,9 @@ impl Default for YoutubeState {
             os_pip: false,
             pre_pip_size: None,
             osd: None,
+            volume_osd: None,
+            last_mouse_pos: None,
+            last_mouse_move: 0.0,
             center_anim: None,
             seek_anim: None,
             live_chat_closed: false,
@@ -1440,29 +1446,32 @@ fn skeleton_rows(ui: &mut Ui, count: usize, thumb_size: Vec2) {
     }
 }
 
-/// Bounded LRU cache of remote YouTube image URIs so `egui_extras` never leaks RAM/VRAM
-/// during long infinite-scroll browsing sessions.
+/// Bounded frame-aware LRU cache of remote YouTube image URIs so `egui_extras` never leaks
+/// RAM/VRAM during long infinite-scroll sessions AND never evicts currently-visible/loading images.
 fn track_remote_image(ctx: &egui::Context, url: &str) {
     use std::collections::VecDeque;
     use std::sync::{Mutex, OnceLock};
-    const MAX_IMAGES: usize = 90;
+    const MAX_IMAGES: usize = 240;
     if !url.starts_with("http") {
         return;
     }
-    static LRU: OnceLock<Mutex<VecDeque<String>>> = OnceLock::new();
-    let lock = LRU.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_IMAGES + 8)));
+    let frame = ctx.cumulative_pass_nr();
+    static LRU: OnceLock<Mutex<VecDeque<(String, u64)>>> = OnceLock::new();
+    let lock = LRU.get_or_init(|| Mutex::new(VecDeque::with_capacity(MAX_IMAGES + 16)));
     let Ok(mut q) = lock.lock() else { return };
-    if let Some(pos) = q.iter().position(|u| u == url) {
-        if pos + 1 != q.len()
-            && let Some(u) = q.remove(pos)
-        {
-            q.push_back(u);
+    if let Some(pos) = q.iter().position(|(u, _)| u == url) {
+        if let Some((u, _)) = q.remove(pos) {
+            q.push_back((u, frame));
         }
         return;
     }
-    q.push_back(url.to_owned());
+    q.push_back((url.to_owned(), frame));
     while q.len() > MAX_IMAGES {
-        if let Some(oldest) = q.pop_front() {
+        // Never evict an image that was rendered in the current or recent frames.
+        if q.front().is_some_and(|(_, f)| *f + 4 >= frame) {
+            break;
+        }
+        if let Some((oldest, _)) = q.pop_front() {
             ctx.forget_image(&oldest);
         }
     }
@@ -1505,7 +1514,23 @@ fn paint_cover_image(ui: &Ui, url: &str, rect: Rect, radius: f32) {
         return;
     }
     track_remote_image(ui.ctx(), url);
-    if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::from_uri(url).load_for_size(ui.ctx(), rect.size()) {
+    let poll = egui::Image::from_uri(url).load_for_size(ui.ctx(), rect.size());
+    let ready = match poll {
+        Ok(egui::load::TexturePoll::Ready { texture }) => Some(texture),
+        Err(_) if url.ends_with("/hq720.jpg") => {
+            let fb = url.replace("/hq720.jpg", "/hqdefault.jpg");
+            track_remote_image(ui.ctx(), &fb);
+            egui::Image::from_uri(fb)
+                .load_for_size(ui.ctx(), rect.size())
+                .ok()
+                .and_then(|p| match p {
+                    egui::load::TexturePoll::Ready { texture } => Some(texture),
+                    egui::load::TexturePoll::Pending { .. } => None,
+                })
+        }
+        _ => None,
+    };
+    if let Some(texture) = ready {
         let tex_ar = (texture.size.x / texture.size.y.max(1.0)).max(0.01);
         let dst_ar = (rect.width() / rect.height().max(1.0)).max(0.01);
         let uv = if tex_ar > dst_ar {

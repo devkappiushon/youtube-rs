@@ -427,8 +427,16 @@ impl VideoPlayer {
             set_opt("input-default-bindings", "no")?;
             set_opt("input-vo-keyboard", "no")?;
             set_opt("cache", "yes")?;
-            set_opt("demuxer-max-bytes", if preview { "4MiB" } else { "32MiB" })?;
-            set_opt("demuxer-max-back-bytes", if preview { "1MiB" } else { "16MiB" })?;
+            set_opt("demuxer-max-bytes", if preview { "4MiB" } else { "64MiB" })?;
+            set_opt("demuxer-max-back-bytes", if preview { "1MiB" } else { "32MiB" })?;
+            set_opt("cache-secs", if preview { "10" } else { "120" })?;
+            set_opt("demuxer-seekable-cache", "yes")?;
+            set_opt("hr-seek", "yes")?;
+            set_opt("hr-seek-framedrop", "no")?;
+            set_opt("cache-pause", "yes")?;
+            set_opt("cache-pause-initial", "yes")?;
+            set_opt("cache-pause-wait", "0.5")?;
+            set_opt("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2")?;
             set_opt("network-timeout", "15")?;
             check(unsafe { mpv_initialize(handle) })
         })();

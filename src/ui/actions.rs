@@ -803,8 +803,9 @@ impl App {
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.
+        let yt_video_active = matches!(self.page, Page::YouTube(_)) && self.yt.status.active;
         let covered = self.palette.is_open() || modal_open;
-        if !typing && !covered {
+        if !typing && !covered && !yt_video_active {
             let seeks: Vec<(bool, bool)> = ctx.input(|i| {
                 i.events
                     .iter()
@@ -836,7 +837,7 @@ impl App {
         if refresh {
             self.refresh();
         }
-        if space {
+        if space && !yt_video_active {
             self.toggle();
         }
         if back {
