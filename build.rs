@@ -5,10 +5,12 @@ fn main() {
     theme_presets();
     locales();
     lastfm_key();
+    mpv_link_paths();
     // Recognize song's Core Audio tap is macOS 14.2 on: weakly, so the app still starts on
     // older macOS, which it checks before tapping.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
+        println!("cargo:rustc-link-arg=-Wl,-rpath,@executable_path/../Frameworks");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -115,4 +117,22 @@ fn locales() {
     }
     out += "]\n";
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("locales.rs"), out).unwrap();
+}
+
+/// Locate `libmpv` native libraries across Linux, macOS (Homebrew), and Windows (`MPV_LIB_DIR`).
+fn mpv_link_paths() {
+    println!("cargo:rerun-if-env-changed=MPV_LIB_DIR");
+    if let Ok(dir) = std::env::var("MPV_LIB_DIR") {
+        let dir = dir.trim();
+        if !dir.is_empty() {
+            println!("cargo:rustc-link-search=native={dir}");
+        }
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
+        for dir in ["/opt/homebrew/lib", "/usr/local/lib"] {
+            if std::path::Path::new(dir).exists() {
+                println!("cargo:rustc-link-search=native={dir}");
+            }
+        }
+    }
 }

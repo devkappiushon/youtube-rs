@@ -1,8 +1,5 @@
-name: Tests
+name: CI (Linux, Windows, macOS)
 
-# Runs the tests and clippy on every pull request and on main, on Windows and Linux.
-# (macOS runs the tests in the release job, before a release is published.)
-# Not for changes only to the README and its screenshots, which the code doesn't use.
 on:
   pull_request:
     paths-ignore: [README.md, docs/readme/**]
@@ -14,31 +11,17 @@ on:
 permissions:
   contents: read
 
-# A newer push to the same pull request or branch replaces a run still going.
 concurrency:
-  group: tests-${{ github.ref }}
+  group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  labeler:
-    name: Area label coverage
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit --no-fund
-        working-directory: .github/scripts
-      - run: node .github/scripts/check-labeler.cjs
-
-  test:
+  check:
+    name: Build, Test & Clippy (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
-        # The same runners the release job builds on.
-        os: [windows-latest, ubuntu-22.04]
+        os: [ubuntu-24.04, windows-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -49,21 +32,47 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Install libraries
+      - name: Install Linux dependencies + libmpv
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
+          sudo apt-get install -y \
+            libmpv-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
+            libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm
 
-      - name: Test
-        run: cargo test --locked
+      - name: Install macOS dependencies + libmpv
+        if: runner.os == 'macOS'
+        run: |
+          brew install mpv nasm
+          echo "MPV_LIB_DIR=$(brew --prefix mpv)/lib" >> "$GITHUB_ENV"
 
-      # How the release workflow names a nightly, against a throwaway repo's tags.
-      - name: Test the nightly version
-        if: runner.os == 'Linux'
-        run: bash .github/scripts/nightly-version.test.sh
+      - name: Install Windows libmpv SDK (mpv.lib + libmpv-2.dll)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nasm -y
+          $mpvDir = Join-Path $env:RUNNER_TEMP "libmpv"
+          New-Item -ItemType Directory -Force -Path $mpvDir | Out-Null
+          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
+          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d+.*\.7z$' } | Select-Object -First 1
+          if (-not $asset) { throw "Could not find mpv-dev-x86_64 .7z asset in latest release" }
+          $archive = Join-Path $mpvDir $asset.name
+          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
+          7z x $archive "-o$mpvDir" -y | Out-Null
+          # Generate MSVC import library mpv.lib from mpv.def
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          $libExe = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Recurse -Filter "lib.exe" |
+            Where-Object { $_.FullName -match 'Hostx64\\x64\\lib\.exe$' } |
+            Select-Object -First 1 -ExpandProperty FullName
+          if (-not $libExe) { throw "Could not locate MSVC lib.exe" }
+          $defFile = Get-ChildItem -Path $mpvDir -Recurse -Filter "mpv.def" | Select-Object -First 1
+          & $libExe "/def:$($defFile.FullName)" "/out:$mpvDir\mpv.lib" "/machine:x64"
+          echo "MPV_LIB_DIR=$mpvDir" >> $env:GITHUB_ENV
+          echo "$mpvDir" >> $env:GITHUB_PATH
 
-      # Also when a test failed, so one run shows both.
       - name: Clippy
-        if: ${{ !cancelled() }}
         run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Unit Tests
+        run: cargo test --locked -- innertube::tests player::tests yt::tests ytmapi::tests

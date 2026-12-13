@@ -22,6 +22,8 @@ pub struct VideoCard {
     pub views_text: String,
     pub published_text: String,
     pub is_live: bool,
+    pub description_snippet: String,
+    pub badges: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -99,7 +101,10 @@ pub struct NotificationItem {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct LiveChatMessage {
     pub author: String,
+    pub avatar: Option<String>,
     pub text: String,
+    pub is_owner: bool,
+    pub superchat_amount: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -153,6 +158,7 @@ pub struct WatchData {
     pub up_next: Vec<VideoCard>,
     pub comments_token: Option<String>,
     pub live_chat_token: Option<String>,
+    pub is_live: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -182,6 +188,7 @@ pub struct ChannelData {
     pub subscribed: bool,
     pub tabs: Vec<ChannelTab>,
     pub videos: Vec<VideoCard>,
+    pub shorts: Vec<VideoCard>,
     pub continuation: Option<String>,
 }
 
@@ -325,18 +332,120 @@ pub async fn history(api: &Api, query: Option<&str>, continuation: Option<&str>)
     Ok(parse_history(&resp))
 }
 
+fn parse_reel_sequence(root: &Value) -> FeedPage {
+    let mut out = FeedPage::default();
+    if let Some(entries) = root["entries"].as_array() {
+        for entry in entries {
+            let Some(ep) = entry["command"].get("reelWatchEndpoint") else { continue };
+            let Some(vid) = ep["videoId"].as_str().filter(|s| !s.is_empty()) else { continue };
+            // Skip interleaved ad creatives (same filter as Flow's ReelSequencePage.kt).
+            if ep["videoType"].as_str() == Some("REEL_VIDEO_TYPE_AD")
+                || ep["adClientParams"]["isAd"].as_bool() == Some(true)
+            {
+                continue;
+            }
+            if out.videos.iter().any(|v| v.video_id == vid) {
+                continue;
+            }
+            let thumb = best_thumb(&ep["thumbnail"]).unwrap_or_else(|| format!("https://i.ytimg.com/vi/{vid}/oar2.jpg"));
+            out.videos.push(VideoCard {
+                video_id: vid.to_owned(),
+                title: String::new(),
+                channel_name: String::new(),
+                channel_id: None,
+                channel_avatar: None,
+                thumbnail: thumb,
+                duration_text: String::new(),
+                views_text: String::new(),
+                published_text: String::new(),
+                is_live: false,
+                ..Default::default()
+            });
+        }
+    }
+    out.continuation = root["continuation"]
+        .as_str()
+        .or_else(|| root["continuationEndpoint"]["continuationCommand"]["token"].as_str())
+        .or_else(|| root["continuationEndpoint"]["reelWatchSequenceEndpoint"]["sequenceParams"].as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    out
+}
+
+async fn call_ios_reel_sequence(sequence_params: &str, visitor_data: &str) -> anyhow::Result<Value> {
+    let mut client = json!({
+        "clientName": "IOS",
+        "clientVersion": "20.10.4",
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "osName": "iPhone",
+        "osVersion": "18.3.2.22D82",
+        "hl": "en",
+        "gl": "US",
+    });
+    if !visitor_data.is_empty() {
+        client["visitorData"] = json!(visitor_data);
+    }
+    let body = json!({
+        "context": { "client": client },
+        "sequenceParams": sequence_params,
+    });
+    let mut req = crate::proxy::http()
+        .post("https://www.youtube.com/youtubei/v1/reel/reel_watch_sequence?prettyPrint=false")
+        .header("User-Agent", "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)")
+        .header("X-YouTube-Client-Name", "5")
+        .header("X-YouTube-Client-Version", "20.10.4")
+        .timeout(std::time::Duration::from_secs(15));
+    if !visitor_data.is_empty() {
+        req = req.header("X-Goog-Visitor-Id", visitor_data);
+    }
+    Ok(req.json(&body).send().await?.error_for_status()?.json().await?)
+}
+
 pub async fn shorts(api: &Api, continuation: Option<&str>, auth: bool) -> anyhow::Result<FeedPage> {
+    // Use YouTube's real vertical Shorts feed (`reel/reel_watch_sequence`, seedless token
+    // `CA8%3D`, IOS client first just like Flow) so Shorts ONLY plays real 9:16 vertical Shorts.
+    let seq = continuation.unwrap_or("CA8%3D");
+    let visitor = api.visitor_data(false).await.unwrap_or_default();
+    let first = match call_ios_reel_sequence(seq, &visitor).await {
+        Ok(v) => Ok(v),
+        Err(_) => api.call_web("reel/reel_watch_sequence", json!({ "sequenceParams": seq }), auth).await,
+    };
+    if let Ok(resp) = first {
+        let mut page = parse_reel_sequence(&resp);
+        // The seedless `CA8%3D` first page often returns 1 seed entry + a continuation for
+        // the next 15–25 reels; follow it once so the user gets a full vertical queue immediately.
+        if continuation.is_none()
+            && page.videos.len() < 8
+            && let Some(next_tok) = page.continuation.clone()
+        {
+            let second = match call_ios_reel_sequence(&next_tok, &visitor).await {
+                Ok(v) => Ok(v),
+                Err(_) => api.call_web("reel/reel_watch_sequence", json!({ "sequenceParams": next_tok }), auth).await,
+            };
+            if let Ok(resp2) = second {
+                let p2 = parse_reel_sequence(&resp2);
+                for v in p2.videos {
+                    if !page.videos.iter().any(|e| e.video_id == v.video_id) {
+                        page.videos.push(v);
+                    }
+                }
+                page.continuation = p2.continuation;
+            }
+        }
+        if !page.videos.is_empty() {
+            return Ok(page);
+        }
+    }
+
+    // Fallback: only keep genuine vertical Shorts (`page.shorts`), NEVER mix normal 16:9 `page.videos`!
     let body = match continuation {
         Some(token) => json!({ "continuation": token }),
         None => json!({ "query": "#shorts", "params": "EgIQAQ%3D%3D" }),
     };
     let resp = api.call_web("search", body, auth).await?;
     let mut page = parse_feed(&resp);
-    if !page.shorts.is_empty() {
-        let mut combined = std::mem::take(&mut page.shorts);
-        combined.extend(page.videos);
-        page.videos = combined;
-    }
+    page.videos = std::mem::take(&mut page.shorts);
     Ok(page)
 }
 
@@ -571,6 +680,21 @@ fn text(v: &Value) -> String {
     String::new()
 }
 
+fn find_channel_browse_id(v: &Value) -> Option<String> {
+    match v {
+        Value::Array(arr) => arr.iter().find_map(find_channel_browse_id),
+        Value::Object(map) => {
+            if let Some(id) = map.get("browseEndpoint").and_then(|b| b["browseId"].as_str())
+                && id.starts_with("UC")
+            {
+                return Some(id.to_owned());
+            }
+            map.values().find_map(find_channel_browse_id)
+        }
+        _ => None,
+    }
+}
+
 fn best_thumb(v: &Value) -> Option<String> {
     let arr = v["thumbnails"].as_array().or_else(|| v["sources"].as_array()).or_else(|| v.as_array())?;
     arr.iter()
@@ -634,6 +758,21 @@ fn parse_video_renderer(v: &Value) -> Option<VideoCard> {
             .is_some_and(|b| b.iter().any(|x| x["metadataBadgeRenderer"]["style"].as_str().is_some_and(|s| s.contains("LIVE"))))
             || views_text.to_ascii_lowercase().contains("watching"));
 
+    let description_snippet = v["detailedMetadataSnippets"]
+        .as_array()
+        .and_then(|arr| arr.first())
+        .map(|s| text(&s["snippetText"]))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| text(&v["descriptionSnippet"]));
+    let badges: Vec<String> = v["badges"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|b| b["metadataBadgeRenderer"]["label"].as_str())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("LIVE"))
+        .map(str::to_owned)
+        .collect();
+
     Some(VideoCard {
         video_id,
         title,
@@ -645,6 +784,8 @@ fn parse_video_renderer(v: &Value) -> Option<VideoCard> {
         views_text,
         published_text,
         is_live,
+        description_snippet,
+        badges,
     })
 }
 
@@ -685,7 +826,8 @@ fn parse_lockup_view_model(v: &Value) -> Option<VideoCard> {
     let published_text = parts.get(2).cloned().unwrap_or_default();
     let channel_id = meta["image"]["decoratedAvatarViewModel"]["rendererContext"]["commandContext"]["onTap"]["innertubeCommand"]["browseEndpoint"]["browseId"]
         .as_str()
-        .map(str::to_owned);
+        .map(str::to_owned)
+        .or_else(|| find_channel_browse_id(meta));
     let channel_avatar = best_thumb(&meta["image"]["decoratedAvatarViewModel"]["avatar"]["avatarViewModel"]["image"]);
     let thumb_vm = &v["contentImage"]["thumbnailViewModel"];
     let thumbnail = best_thumb(&thumb_vm["image"]).unwrap_or_else(|| fallback_thumb(&video_id));
@@ -694,7 +836,8 @@ fn parse_lockup_view_model(v: &Value) -> Option<VideoCard> {
         .and_then(|arr| {
             arr.iter().find_map(|o| {
                 o["thumbnailOverlayBadgeViewModel"]["thumbnailBadges"]
-                    .as_array()?
+                    .as_array()
+                    .or_else(|| o["thumbnailBottomOverlayViewModel"]["badges"].as_array())?
                     .iter()
                     .find_map(|b| b["thumbnailBadgeViewModel"]["text"].as_str().map(str::to_owned))
             })
@@ -713,6 +856,7 @@ fn parse_lockup_view_model(v: &Value) -> Option<VideoCard> {
         views_text,
         published_text,
         is_live,
+        ..Default::default()
     })
 }
 
@@ -1130,16 +1274,30 @@ pub fn parse_watch(root: &Value, video_id: &str) -> WatchData {
     // Chapters from engagementPanels (macroMarkersListItemRenderer / chapterRenderer).
     walk_chapters(&root["engagementPanels"], &mut data.chapters);
 
-    // Live chat initial continuation token (present on live streams).
-    if let Some(conts) = two_col["conversationBar"]["liveChatRenderer"]["continuations"].as_array() {
-        for c in conts {
-            if let Some(tok) = c["reloadContinuationData"]["continuation"]
-                .as_str()
-                .or_else(|| c["invalidationContinuationData"]["continuation"].as_str())
-                .or_else(|| c["timedContinuationData"]["continuation"].as_str())
-            {
-                data.live_chat_token = Some(tok.to_owned());
-                break;
+    // Detect whether this stream is currently live (even before playback_plan resolves).
+    if data.views_text.to_ascii_lowercase().contains("watching")
+        || data.published_text.to_ascii_lowercase().contains("started streaming")
+    {
+        data.is_live = true;
+    }
+
+    // Live chat initial continuation token (present on live streams & VOD replays).
+    if let Some(lcr) = two_col["conversationBar"].get("liveChatRenderer") {
+        if lcr["isReplay"].as_bool() == Some(false) {
+            data.is_live = true;
+        } else if lcr["isReplay"].as_bool() == Some(true) {
+            data.is_live = false;
+        }
+        if let Some(conts) = lcr["continuations"].as_array() {
+            for c in conts {
+                if let Some(tok) = c["reloadContinuationData"]["continuation"]
+                    .as_str()
+                    .or_else(|| c["invalidationContinuationData"]["continuation"].as_str())
+                    .or_else(|| c["timedContinuationData"]["continuation"].as_str())
+                {
+                    data.live_chat_token = Some(tok.to_owned());
+                    break;
+                }
             }
         }
     }
@@ -1248,9 +1406,25 @@ pub fn parse_live_chat(root: &Value) -> LiveChatPage {
         if let Some(msg) = item.get("liveChatTextMessageRenderer") {
             let author = text(&msg["authorName"]);
             let body = text(&msg["message"]);
+            let avatar = best_thumb(&msg["authorPhoto"]);
+            let is_owner = msg["authorBadges"]
+                .as_array()
+                .is_some_and(|bs| bs.iter().any(|b| b["liveChatAuthorBadgeRenderer"]["icon"]["iconType"] == "OWNER"));
             if !body.is_empty() {
-                out.messages.push(LiveChatMessage { author, text: body });
+                out.messages.push(LiveChatMessage { author, avatar, text: body, is_owner, superchat_amount: None });
             }
+        } else if let Some(msg) = item.get("liveChatPaidMessageRenderer") {
+            let author = text(&msg["authorName"]);
+            let body = text(&msg["message"]);
+            let amount = text(&msg["purchaseAmountText"]);
+            let avatar = best_thumb(&msg["authorPhoto"]);
+            out.messages.push(LiveChatMessage {
+                author,
+                avatar,
+                text: body,
+                is_owner: false,
+                superchat_amount: (!amount.is_empty()).then_some(amount),
+            });
         }
     };
     if let Some(actions) = cont_obj["actions"].as_array() {
@@ -1563,6 +1737,7 @@ pub fn parse_channel(root: &Value, channel_id: &str) -> ChannelData {
 
     let feed = parse_feed(root);
     data.videos = feed.videos;
+    data.shorts = feed.shorts;
     data.continuation = feed.continuation;
     data
 }
@@ -1588,6 +1763,7 @@ fn parse_shorts_lockup(v: &Value) -> Option<VideoCard> {
         views_text,
         published_text: String::new(),
         is_live: false,
+        ..Default::default()
     })
 }
 
@@ -1613,6 +1789,7 @@ fn parse_reel_item(v: &Value) -> Option<VideoCard> {
         views_text,
         published_text: String::new(),
         is_live: false,
+        ..Default::default()
     })
 }
 

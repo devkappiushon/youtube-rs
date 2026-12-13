@@ -924,6 +924,7 @@ impl App {
             | Resp::YtPlaylistCreated { .. }
             | Resp::YtNotifications(_)
             | Resp::YtLiveChat(_)
+            | Resp::YtDownloadProgress { .. }
             | Resp::YtDownloaded { .. } => {}
         }
     }

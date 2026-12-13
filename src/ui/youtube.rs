@@ -22,9 +22,21 @@ pub enum YtPage {
     Playlist(String),
     WatchLater,
     LikedVideos,
+    Downloads,
     Search(String),
     Watch(String),
     Channel(String),
+    Settings,
+}
+
+#[derive(Clone, Debug)]
+pub struct DownloadTask {
+    pub video_id: String,
+    pub title: String,
+    pub downloaded: u64,
+    pub total: Option<u64>,
+    pub done: bool,
+    pub path: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -120,6 +132,7 @@ pub struct YoutubeState {
     pub open_replies: std::collections::HashSet<String>,
     pub loading_replies: std::collections::HashSet<String>,
     pub watch_scrolled_past: bool,
+    pub watch_drawer_open: bool,
     pub plan: Option<PlaybackPlan>,
     pub active_video_id: Option<String>,
     pub active_quality_idx: usize,
@@ -127,6 +140,7 @@ pub struct YoutubeState {
     pub active_caption_idx: Option<usize>,
     pub dislikes: Option<u64>,
     pub share_open: bool,
+    pub share_target: Option<(String, bool)>,
     pub share_with_time: bool,
     pub queue: Vec<VideoCard>,
     pub queue_idx: usize,
@@ -137,10 +151,15 @@ pub struct YoutubeState {
     pub pending_report_watch: Option<(String, f64)>,
     pub last_reported_pos: f64,
     pub incognito: bool,
+    pub settings: super::yt_settings::YtSettings,
+    pub settings_tab: super::yt_settings::YtSettingsTab,
+    pub shorts_limit_modal: bool,
+    pub shorts_limit_draft: u32,
     pub watch_progress: std::collections::HashMap<String, (f64, f64)>,
     pub hidden_videos: std::collections::HashSet<String>,
     pub hidden_channels: std::collections::HashSet<String>,
     pub saved_toast: Option<String>,
+    pub downloads: Vec<DownloadTask>,
     pub sponsor_segments: Vec<Segment>,
     pub last_skipped_end: f64,
     pub theater: bool,
@@ -292,6 +311,7 @@ impl Default for YoutubeState {
             open_replies: std::collections::HashSet::new(),
             loading_replies: std::collections::HashSet::new(),
             watch_scrolled_past: false,
+            watch_drawer_open: false,
             plan: None,
             active_video_id: None,
             active_quality_idx: 0,
@@ -299,20 +319,26 @@ impl Default for YoutubeState {
             active_caption_idx: None,
             dislikes: None,
             share_open: false,
+            share_target: None,
             share_with_time: false,
             queue: Vec::new(),
             queue_idx: 0,
             queue_title: None,
-            autoplay: true,
+            autoplay: false,
             eof_handled: false,
             pending_watch: None,
             pending_report_watch: None,
             last_reported_pos: -100.0,
             incognito: false,
+            settings: super::yt_settings::YtSettings::load(),
+            settings_tab: super::yt_settings::YtSettingsTab::Account,
+            shorts_limit_modal: false,
+            shorts_limit_draft: 60,
             watch_progress: std::collections::HashMap::new(),
             hidden_videos: std::collections::HashSet::new(),
             hidden_channels: std::collections::HashSet::new(),
             saved_toast: None,
+            downloads: Vec::new(),
             sponsor_segments: Vec::new(),
             last_skipped_end: -1.0,
             theater: false,
@@ -355,6 +381,7 @@ impl YoutubeState {
         self.open_replies.clear();
         self.loading_replies.clear();
         self.watch_scrolled_past = false;
+        self.watch_drawer_open = false;
         self.plan = None;
         self.last_reported_pos = -100.0;
         self.pending_report_watch = None;
@@ -362,6 +389,7 @@ impl YoutubeState {
         self.active_caption_idx = None;
         self.dislikes = None;
         self.share_open = false;
+        self.share_target = None;
         self.settings_menu = SettingsMenu::Closed;
         self.eof_handled = false;
         self.live_chat.clear();
@@ -565,11 +593,13 @@ impl YoutubeState {
             }
         }
         let pos = self.status.position;
-        for seg in &self.sponsor_segments {
-            if pos >= seg.start && pos < seg.end - 0.5 && (self.last_skipped_end - seg.end).abs() > 0.5 {
-                let _ = player.seek_abs(seg.end);
-                self.last_skipped_end = seg.end;
-                break;
+        if self.settings.sponsorblock {
+            for seg in &self.sponsor_segments {
+                if pos >= seg.start && pos < seg.end - 0.5 && (self.last_skipped_end - seg.end).abs() > 0.5 {
+                    let _ = player.seek_abs(seg.end);
+                    self.last_skipped_end = seg.end;
+                    break;
+                }
             }
         }
     }
@@ -757,6 +787,7 @@ impl YoutubeState {
                 if *append {
                     if let Some(ch) = &mut self.channel {
                         ch.videos.extend(data.videos.iter().cloned());
+                        ch.shorts.extend(data.shorts.iter().cloned());
                         ch.continuation = data.continuation.clone();
                     }
                 } else {
@@ -848,6 +879,31 @@ impl YoutubeState {
                 self.notifications = items.clone();
                 true
             }
+            Resp::YtDownloadProgress { video_id, title, downloaded, total, done, path } => {
+                if let Some(existing) = self.downloads.iter_mut().find(|d| d.video_id == *video_id) {
+                    existing.downloaded = *downloaded;
+                    if total.is_some() {
+                        existing.total = *total;
+                    }
+                    existing.done = *done;
+                    if path.is_some() {
+                        existing.path = path.clone();
+                    }
+                } else {
+                    self.downloads.insert(
+                        0,
+                        DownloadTask {
+                            video_id: video_id.clone(),
+                            title: title.clone(),
+                            downloaded: *downloaded,
+                            total: *total,
+                            done: *done,
+                            path: path.clone(),
+                        },
+                    );
+                }
+                true
+            }
             Resp::YtLiveChat(page) => {
                 self.live_chat.extend(page.messages.iter().cloned());
                 if self.live_chat.len() > 200 {
@@ -926,11 +982,12 @@ pub enum YtNav {
     None,
     Home,
     Watch(String),
-    Short(VideoCard),
+    Short(Box<VideoCard>),
     Channel(String),
     Playlist(String),
     PlayQueue { title: String, videos: Vec<VideoCard>, shuffle: bool },
     ToggleFullscreen,
+    MiniPlayer,
     Chip(Option<String>),
     LoadMore(String),
 }
@@ -970,8 +1027,10 @@ pub fn show_feed(ui: &mut Ui, title: &str, feed: &FeedPage, state: &mut YoutubeS
     }
 
     let loading = state.loading_feed;
-    ui.heading(title);
-    ui.add_space(6.0);
+    if title != "YouTube" {
+        ui.heading(title);
+        ui.add_space(6.0);
+    }
 
     // Category filter chips (e.g., Home).
     if !feed.chips.is_empty() {
@@ -1032,6 +1091,261 @@ pub fn show_feed(ui: &mut Ui, title: &str, feed: &FeedPage, state: &mut YoutubeS
     if loading && feed.continuation.is_some() {
         ui.add_space(8.0);
         skeleton_grid(ui, 1);
+    }
+    nav
+}
+
+/// Real YouTube Search page layout: single filter chip bar, horizontal large-thumbnail
+/// video rows (16:9 thumbnail left, title + views/date + channel avatar + snippet + badges
+/// + right-aligned `⋮` menu on the right), and inline 5-column vertical Shorts shelves.
+pub fn show_search(ui: &mut Ui, query: &str, feed: &FeedPage, state: &mut YoutubeState, backend: &Backend) -> YtNav {
+    let mut nav = YtNav::None;
+    let loading = state.loading_feed;
+    let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
+
+    // Single clean filter chip row (no duplicate chip bar and no redundant "Search: ..." heading)
+    egui::ScrollArea::horizontal().id_salt("yt-search-filter-chips").show(ui, |ui| {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+            for f in SearchFilter::ALL {
+                let selected = state.search_filter == f;
+                let btn = egui::Button::new(
+                    RichText::new(f.label())
+                        .size(13.2)
+                        .strong()
+                        .color(if selected { Color32::BLACK } else { Color32::from_gray(235) }),
+                )
+                .fill(if selected { Color32::WHITE } else { Color32::from_white_alpha(22) })
+                .corner_radius(CornerRadius::same(8))
+                .min_size(vec2(0.0, 32.0));
+                if ui.add(btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !selected {
+                    state.search_filter = f;
+                    state.search.videos.clear();
+                    state.search.shorts.clear();
+                    state.loading_feed = true;
+                    state.last_continuation = None;
+                    backend.request(Req::YtSearch {
+                        query: query.to_owned(),
+                        params: f.params().map(str::to_owned),
+                        continuation: None,
+                    });
+                }
+            }
+        });
+    });
+    ui.add_space(14.0);
+
+    if feed.videos.is_empty() && feed.shorts.is_empty() {
+        if loading {
+            skeleton_grid(ui, 2);
+        } else {
+            ui.label(RichText::new("No results found.").size(14.5).color(Color32::from_gray(170)));
+        }
+        return nav;
+    }
+
+    let visible_videos: Vec<&VideoCard> = feed
+        .videos
+        .iter()
+        .filter(|c| !state.hidden_videos.contains(&c.video_id) && !c.channel_id.as_ref().is_some_and(|cid| state.hidden_channels.contains(cid)))
+        .collect();
+
+    let allow_hover = state.settings.video_previews && state.save_dialog.is_none() && !ui.ctx().any_popup_open();
+    let avail = (ui.available_width() - 12.0).max(360.0);
+    let thumb_w = (avail * 0.36).clamp(260.0, 440.0).floor();
+    let thumb_h = (thumb_w * 9.0 / 16.0).floor();
+
+    let render_row = |ui: &mut Ui, card: &VideoCard, state: &mut YoutubeState, nav: &mut YtNav| {
+        let row_origin = ui.cursor().min;
+        let row_rect = Rect::from_min_size(row_origin, vec2(avail, thumb_h));
+        let is_hovered = allow_hover && ui.rect_contains_pointer(row_rect);
+        if is_hovered {
+            state.hover_seen_this_frame = Some(card.video_id.clone());
+        }
+        let is_hover_playing = is_hovered
+            && state.hover_loaded_id.as_deref() == Some(card.video_id.as_str())
+            && state.hover_player.is_some();
+
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let (trect, tresp) = ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
+            paint_cover_image(ui, &card.thumbnail, trect, 12.0);
+            let mut hover_status = None;
+            if is_hover_playing
+                && let Some(hp) = &state.hover_player
+            {
+                hp.paint(ui, trect, use_gl);
+                hover_status = Some(hp.status());
+            }
+            let mut overlay_clicked = false;
+            if is_hovered {
+                let mute_rect = Rect::from_min_size(pos2(trect.right() - 42.0, trect.top() + 8.0), vec2(34.0, 34.0));
+                let m_resp = ui.interact(mute_rect, egui::Id::unique(("yt-search-mute", &card.video_id)), Sense::click());
+                ui.painter().circle_filled(mute_rect.center(), 16.5, Color32::from_black_alpha(if m_resp.hovered() { 195 } else { 130 }));
+                paint_yt_mute_icon(ui.painter(), mute_rect.center(), state.hover_muted);
+                if m_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    overlay_clicked = true;
+                    state.hover_muted = !state.hover_muted;
+                    if let Some(hp) = &state.hover_player {
+                        let _ = hp.set_muted(state.hover_muted);
+                    }
+                }
+            }
+            let badge_owned;
+            let badge = if card.is_live {
+                "LIVE"
+            } else if let Some(st) = &hover_status
+                && st.duration > 1.0
+            {
+                badge_owned = format!("{} / {}", fmt_secs(st.position), fmt_secs(st.duration));
+                badge_owned.as_str()
+            } else {
+                card.duration_text.as_str()
+            };
+            if !badge.is_empty() {
+                let bg = if card.is_live { Color32::from_rgb(204, 0, 0) } else { Color32::from_black_alpha(205) };
+                let g = ui.painter().layout_no_wrap(badge.to_owned(), egui::FontId::proportional(11.5), Color32::WHITE);
+                let br = Rect::from_min_size(pos2(trect.right() - g.size().x - 14.0, trect.bottom() - g.size().y - 10.0), g.size() + vec2(8.0, 4.0));
+                ui.painter().rect_filled(br, CornerRadius::same(4), bg);
+                ui.painter().galley(br.min + vec2(4.0, 2.0), g, Color32::WHITE);
+            }
+            if !overlay_clicked && tresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                state.stop_hover();
+                *nav = YtNav::Watch(card.video_id.clone());
+            }
+
+            ui.add_space(16.0);
+            let info_w = (avail - thumb_w - 16.0 - 30.0).max(160.0);
+            ui.allocate_ui(vec2(info_w, thumb_h), |ui| {
+                ui.set_min_width(info_w);
+                ui.set_max_width(info_w);
+                ui.vertical(|ui| {
+                    if ui
+                        .add(egui::Label::new(RichText::new(&card.title).size(17.5).color(Color32::from_gray(245))).wrap().sense(Sense::click()))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        state.stop_hover();
+                        *nav = YtNav::Watch(card.video_id.clone());
+                    }
+                    ui.add_space(4.0);
+                    let meta = [card.views_text.as_str(), card.published_text.as_str()]
+                        .into_iter()
+                        .filter(|s| !s.is_empty())
+                        .collect::<Vec<_>>()
+                        .join("  •  ");
+                    if !meta.is_empty() {
+                        ui.label(RichText::new(meta).size(12.2).color(Color32::from_gray(165)));
+                    }
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if let Some(av) = &card.channel_avatar {
+                            let av_img = egui::Image::from_uri(av).fit_to_exact_size(vec2(24.0, 24.0)).corner_radius(CornerRadius::same(12));
+                            if ui.add(av_img.sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                && let Some(cid) = &card.channel_id
+                            {
+                                *nav = YtNav::Channel(cid.clone());
+                            }
+                            ui.add_space(8.0);
+                        }
+                        if !card.channel_name.is_empty()
+                            && ui
+                                .add(egui::Label::new(RichText::new(&card.channel_name).size(12.5).color(Color32::from_gray(175))).sense(Sense::click()))
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            && let Some(cid) = &card.channel_id
+                        {
+                            *nav = YtNav::Channel(cid.clone());
+                        }
+                    });
+                    if !card.description_snippet.is_empty() {
+                        ui.add_space(10.0);
+                        ui.add(egui::Label::new(RichText::new(&card.description_snippet).size(12.2).color(Color32::from_gray(160))).wrap());
+                    }
+                    if !card.badges.is_empty() {
+                        ui.add_space(8.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            for b in &card.badges {
+                                egui::Frame::NONE
+                                    .fill(Color32::from_white_alpha(20))
+                                    .corner_radius(CornerRadius::same(4))
+                                    .inner_margin(egui::Margin::symmetric(6, 2))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new(b).size(11.0).strong().color(Color32::from_gray(195)));
+                                    });
+                            }
+                        });
+                    }
+                });
+            });
+
+            // Right-aligned borderless ⋮ menu button
+            let menu_anchor = pos2(row_rect.right() - 316.0, trect.top() + 34.0);
+            ui.scope(|ui| {
+                let v = ui.visuals_mut();
+                v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(22);
+                v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                v.widgets.inactive.corner_radius = CornerRadius::same(14);
+                v.widgets.hovered.corner_radius = CornerRadius::same(14);
+                ui.spacing_mut().button_padding = vec2(6.0, 3.0);
+                ui.menu_button(RichText::new("⋮").size(17.0).color(Color32::from_gray(215)), |ui| {
+                    ui.set_min_width(215.0);
+                    if card_menu_item(ui, crate::theme::icon::LIST_PLUS, "Add to queue").clicked() {
+                        state.queue.push(card.clone());
+                        state.saved_toast = Some("Added to queue".into());
+                        ui.close();
+                    }
+                    if card_menu_item(ui, crate::theme::icon::HISTORY, "Save to Watch later").clicked() {
+                        state.last_saved_thumb = Some((card.video_id.clone(), card.thumbnail.clone()));
+                        backend.request(Req::YtSaveToPlaylist { playlist_id: "WL".into(), video_id: card.video_id.clone() });
+                        ui.close();
+                    }
+                    if card_menu_item(ui, crate::theme::icon::LIST_MUSIC, "Save to playlist").clicked() {
+                        state.open_save_dialog(card.video_id.clone(), card.thumbnail.clone(), menu_anchor, backend);
+                        ui.close();
+                    }
+                    if card_menu_item(ui, crate::theme::icon::CHEVRON_RIGHT, "Share").clicked() {
+                        ui.ctx().copy_text(format!("https://youtu.be/{}", card.video_id));
+                        state.saved_toast = Some("Link copied to clipboard".into());
+                        ui.close();
+                    }
+                    ui.separator();
+                    if card_menu_item(ui, crate::theme::icon::X, "Not interested").clicked() {
+                        state.hidden_videos.insert(card.video_id.clone());
+                        ui.close();
+                    }
+                });
+            });
+        });
+        ui.add_space(16.0);
+    };
+
+    // Place the vertical Shorts shelf after the first 2 video rows (or at top if no videos)
+    let split = visible_videos.len().min(2);
+    for card in &visible_videos[..split] {
+        render_row(ui, card, state, &mut nav);
+    }
+    if !feed.shorts.is_empty() {
+        ui.add_space(4.0);
+        let sh_nav = shorts_shelf(ui, &feed.shorts, state, backend);
+        if !matches!(sh_nav, YtNav::None) {
+            nav = sh_nav;
+        }
+        ui.add_space(16.0);
+    }
+    for card in &visible_videos[split..] {
+        render_row(ui, card, state, &mut nav);
+    }
+
+    if loading && feed.continuation.is_some() {
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(RichText::new("Loading more results...").weak());
+        });
     }
     nav
 }
@@ -1566,51 +1880,128 @@ pub fn show_channel(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend) ->
         return YtNav::None;
     };
 
-    // Wide YouTube channel banner
+    // Wide rounded YouTube channel banner
     if let Some(banner) = &ch.banner {
-        let bw = ui.available_width();
-        let bh = (bw * 0.165).clamp(110.0, 185.0);
+        let bw = (ui.available_width() - 8.0).max(320.0);
+        let bh = (bw * 0.165).clamp(115.0, 195.0);
         let (brect, _) = ui.allocate_exact_size(vec2(bw, bh), Sense::hover());
-        paint_cover_image(ui, banner, brect, 12.0);
-        ui.add_space(12.0);
+        paint_cover_image(ui, banner, brect, 14.0);
+        ui.add_space(18.0);
     }
 
-    ui.horizontal(|ui| {
+    // Real YouTube channel header: 128px circular avatar left, title / handle+subs / description / Subscribe pill right
+    ui.horizontal_top(|ui| {
+        let (av_r, _) = ui.allocate_exact_size(vec2(128.0, 128.0), Sense::hover());
         if let Some(av) = &ch.avatar {
-            ui.add(egui::Image::from_uri(av).fit_to_exact_size(vec2(64.0, 64.0)).corner_radius(CornerRadius::same(32)));
+            paint_cover_image(ui, av, av_r, 64.0);
+        } else {
+            ui.painter().circle_filled(av_r.center(), 64.0, Color32::from_gray(45));
         }
+        ui.add_space(20.0);
         ui.vertical(|ui| {
-            ui.heading(&ch.name);
-            let meta = [ch.handle.as_str(), ch.subscribers.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  •  ");
+            ui.add_space(2.0);
+            ui.label(RichText::new(&ch.name).size(29.0).strong().color(Color32::WHITE));
+            ui.add_space(4.0);
+            let meta = [ch.handle.as_str(), ch.subscribers.as_str()]
+                .into_iter()
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join("  •  ");
             if !meta.is_empty() {
-                ui.label(RichText::new(meta).weak());
+                ui.label(RichText::new(meta).size(13.5).color(Color32::from_gray(172)));
             }
             if !ch.description.is_empty() {
-                ui.label(RichText::new(&ch.description).small().weak());
+                ui.add_space(6.0);
+                let max_desc_w = (ui.available_width() - 24.0).clamp(200.0, 640.0);
+                ui.allocate_ui(vec2(max_desc_w, 22.0), |ui| {
+                    ui.add(egui::Label::new(RichText::new(&ch.description).size(13.2).color(Color32::from_gray(165))).truncate());
+                });
             }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let label = if ch.subscribed { "Subscribed" } else { "Subscribe" };
-            if ui.add(egui::Button::new(label).selected(ch.subscribed)).clicked() {
+            ui.add_space(12.0);
+            let sub_btn = egui::Button::new(
+                RichText::new(if ch.subscribed { "Subscribed" } else { "Subscribe" })
+                    .size(13.8)
+                    .strong()
+                    .color(if ch.subscribed { Color32::WHITE } else { Color32::BLACK }),
+            )
+            .fill(if ch.subscribed { Color32::from_white_alpha(26) } else { Color32::WHITE })
+            .corner_radius(CornerRadius::same(18))
+            .min_size(vec2(104.0, 36.0));
+            if ui.add(sub_btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if let Some(cm) = &mut state.channel {
+                    cm.subscribed = !ch.subscribed;
+                }
                 backend.request(Req::YtSubscribe { channel_id: ch.id.clone(), on: !ch.subscribed });
             }
         });
     });
 
-    ui.add_space(8.0);
+    ui.add_space(16.0);
+
+    // Real YouTube underline tab bar (Home, Videos, Shorts, Live, Shows, Podcasts, Playlists, Posts)
     if !ch.tabs.is_empty() {
         ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 22.0;
             for tab in &ch.tabs {
-                if ui.selectable_label(tab.selected, &tab.title).clicked() && !tab.selected {
+                let g = ui.painter().layout_no_wrap(
+                    tab.title.clone(),
+                    egui::FontId::proportional(14.5),
+                    if tab.selected { Color32::WHITE } else { Color32::from_gray(172) },
+                );
+                let tw = g.size().x.max(36.0);
+                let (tr, tresp) = ui.allocate_exact_size(vec2(tw, 36.0), Sense::click());
+                let fg = if tab.selected || tresp.hovered() { Color32::WHITE } else { Color32::from_gray(172) };
+                ui.painter().text(tr.center(), Align2::CENTER_CENTER, &tab.title, egui::FontId::proportional(14.5), fg);
+                if tab.selected {
+                    let ul = Rect::from_min_max(pos2(tr.left(), tr.bottom() - 2.5), tr.right_bottom());
+                    ui.painter().rect_filled(ul, CornerRadius::same(1), Color32::WHITE);
+                }
+                if tresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && !tab.selected {
                     state.loading_feed = true;
+                    state.last_continuation = None;
                     backend.request(Req::YtChannel { id: ch.id.clone(), params: tab.params.clone(), continuation: None });
                 }
             }
         });
-        ui.separator();
+        let w = ui.available_width();
+        let (sep, _) = ui.allocate_exact_size(vec2(w, 1.0), Sense::hover());
+        ui.painter().line_segment([sep.left_center(), sep.right_center()], egui::Stroke::new(1.0, Color32::from_white_alpha(22)));
+        ui.add_space(14.0);
     }
 
-    let nav = video_grid(ui, &ch.videos, state, backend);
+    let mut nav = YtNav::None;
+    let on_shorts_tab = ch.tabs.iter().any(|t| t.selected && t.title.eq_ignore_ascii_case("Shorts"));
+    if state.loading_feed && ch.videos.is_empty() && ch.shorts.is_empty() {
+        skeleton_grid(ui, 2);
+        return nav;
+    }
+
+    if on_shorts_tab || (ch.videos.is_empty() && !ch.shorts.is_empty()) {
+        // Multi-row 5-column 9:16 vertical Shorts grid for the Channel Shorts tab
+        let shorts_list = if !ch.shorts.is_empty() { &ch.shorts } else { &ch.videos };
+        for chunk in shorts_list.chunks(5) {
+            let sh_nav = shorts_shelf(ui, chunk, state, backend);
+            if !matches!(sh_nav, YtNav::None) {
+                nav = sh_nav;
+            }
+            ui.add_space(14.0);
+        }
+    } else {
+        if !ch.videos.is_empty() {
+            let vnav = video_grid(ui, &ch.videos, state, backend);
+            if !matches!(vnav, YtNav::None) {
+                nav = vnav;
+            }
+        }
+        if !ch.shorts.is_empty() {
+            ui.add_space(10.0);
+            let sh_nav = shorts_shelf(ui, &ch.shorts, state, backend);
+            if !matches!(sh_nav, YtNav::None) {
+                nav = sh_nav;
+            }
+        }
+    }
+
     if state.loading_feed && ch.continuation.is_some() {
         ui.add_space(10.0);
         ui.horizontal(|ui| {
@@ -1702,6 +2093,11 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                         osd_msg = Some("Frame ▶".into());
                     }
                 }
+                if i.key_pressed(egui::Key::X) {
+                    let next = if (state.status.speed - 2.0).abs() < 0.05 { 1.0 } else { 2.0 };
+                    let _ = player.set_speed(next);
+                    osd_msg = Some(if next > 1.5 { "2x".into() } else { "1x (Normal)".into() });
+                }
                 // Up / Down arrows adjust volume by 5%
                 if i.key_pressed(egui::Key::ArrowUp) {
                     let v = (state.status.volume + 5.0).clamp(0.0, 100.0);
@@ -1727,7 +2123,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     *nav = YtNav::ToggleFullscreen;
                 }
                 if i.key_pressed(egui::Key::I) {
-                    *nav = YtNav::Home;
+                    *nav = YtNav::MiniPlayer;
                 }
                 if shift && i.key_pressed(egui::Key::N) {
                     go_next = true;
@@ -1925,7 +2321,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 let status = state.status.clone();
                 let dur = status.duration.max(1.0);
                 let mut pos = status.position.clamp(0.0, dur);
-                let is_live = state.plan.as_ref().is_some_and(|p| p.is_live);
+                let is_live = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
 
                 // Smooth bottom black fade gradient inside video
                 let fade_r = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 96.0), rect.right_bottom());
@@ -2127,6 +2523,17 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                                         state.theater = !state.theater;
                                     }
 
+                                    // Miniplayer / PiP button (returns to previous tab with floating corner PiP)
+                                    let (mp_r, mp_resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                                    if mp_resp.hovered() {
+                                        ui.painter().circle_filled(mp_r.center(), 14.0, Color32::from_white_alpha(24));
+                                    }
+                                    paint_yt_miniplayer_icon(ui.painter(), mp_r.center());
+                                    if mp_resp.on_hover_text("Miniplayer (i)").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                        overlay_interacted = true;
+                                        *nav = YtNav::MiniPlayer;
+                                    }
+
                                     // ⚙ Settings gear (official YouTube gear icon)
                                     let (sg_r, sg_resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
                                     if sg_resp.hovered() || state.settings_menu != SettingsMenu::Closed {
@@ -2230,6 +2637,135 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
         if let Some(w) = state.watch.clone() {
             ui.label(RichText::new(&w.title).size(19.0).strong().color(Color32::WHITE));
             ui.add_space(10.0);
+            let narrow_actions = ui.available_width() < 560.0;
+            let draw_like_dislike = |ui: &mut Ui, state: &mut YoutubeState, w: &WatchData| {
+                // Unified YouTube Like | Dislike pill (explicit left-to-right inside so RTL parent never reverses it)
+                egui::Frame::new()
+                    .fill(Color32::from_white_alpha(22))
+                    .corner_radius(CornerRadius::same(18))
+                    .inner_margin(egui::Margin::symmetric(12, 6))
+                    .show(ui, |ui| {
+                        ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let like_w = if w.like_count.is_empty() { 26.0 } else { 28.0 + w.like_count.len() as f32 * 8.0 };
+                            let (lr, lresp) = ui.allocate_exact_size(vec2(like_w, 24.0), Sense::click());
+                            let like_col = if w.liked { Color32::from_rgb(62, 166, 255) } else { Color32::WHITE };
+                            if w.liked {
+                                yt_icon(ui, pos2(lr.left() + 10.0, lr.center().y), 19.0, "bytes://yt-icons/thumb_up_filled.png", include_bytes!("../../assets/yt-icons/thumb_up_filled.png"), like_col);
+                            } else {
+                                yt_icon(ui, pos2(lr.left() + 10.0, lr.center().y), 19.0, "bytes://yt-icons/thumb_up.png", include_bytes!("../../assets/yt-icons/thumb_up.png"), like_col);
+                            }
+                            if !w.like_count.is_empty() {
+                                ui.painter().text(pos2(lr.left() + 26.0, lr.center().y), Align2::LEFT_CENTER, &w.like_count, egui::FontId::proportional(13.0), like_col);
+                            }
+                            if lresp.on_hover_text(if w.liked { "Unlike" } else { "I like this" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                let next = if w.liked { None } else { Some(true) };
+                                if let Some(wm) = &mut state.watch {
+                                    wm.liked = next == Some(true);
+                                    if wm.liked {
+                                        wm.disliked = false;
+                                    }
+                                }
+                                backend.request(Req::YtRate { video_id: w.video_id.clone(), like: next });
+                            }
+
+                            let (div_r, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
+                            ui.painter().line_segment([div_r.center_top(), div_r.center_bottom()], egui::Stroke::new(1.0, Color32::from_white_alpha(45)));
+
+                            let dis_text = state.dislikes.filter(|&n| n > 0).map(fmt_compact);
+                            let dis_w = if dis_text.is_some() { 56.0 } else { 26.0 };
+                            let (dr, dresp) = ui.allocate_exact_size(vec2(dis_w, 24.0), Sense::click());
+                            let dis_col = if w.disliked { Color32::from_rgb(62, 166, 255) } else { Color32::WHITE };
+                            if w.disliked {
+                                yt_icon(ui, pos2(dr.left() + 10.0, dr.center().y), 19.0, "bytes://yt-icons/thumb_down_filled.png", include_bytes!("../../assets/yt-icons/thumb_down_filled.png"), dis_col);
+                            } else {
+                                yt_icon(ui, pos2(dr.left() + 10.0, dr.center().y), 19.0, "bytes://yt-icons/thumb_down.png", include_bytes!("../../assets/yt-icons/thumb_down.png"), dis_col);
+                            }
+                            if let Some(dt) = &dis_text {
+                                ui.painter().text(pos2(dr.left() + 26.0, dr.center().y), Align2::LEFT_CENTER, dt, egui::FontId::proportional(13.0), dis_col);
+                            }
+                            if dresp.on_hover_text("I dislike this").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                let next = if w.disliked { None } else { Some(false) };
+                                if let Some(wm) = &mut state.watch {
+                                    wm.disliked = next == Some(false);
+                                    if wm.disliked {
+                                        wm.liked = false;
+                                    }
+                                }
+                                backend.request(Req::YtRate { video_id: w.video_id.clone(), like: next });
+                            }
+                        });
+                    });
+            };
+
+            let draw_share_btn = |ui: &mut Ui, state: &mut YoutubeState, w: &WatchData| {
+                let (sh_r, sh_resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+                ui.painter().circle_filled(
+                    sh_r.center(),
+                    18.0,
+                    if sh_resp.hovered() || state.share_open { Color32::from_white_alpha(38) } else { Color32::from_white_alpha(22) },
+                );
+                yt_icon(ui, sh_r.center(), 20.0, "bytes://yt-icons/share.png", include_bytes!("../../assets/yt-icons/share.png"), Color32::WHITE);
+                if sh_resp.on_hover_text("Share").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    state.share_target = Some((w.video_id.clone(), false));
+                    state.share_open = true;
+                }
+            };
+
+            let draw_save_btn = |ui: &mut Ui, state: &mut YoutubeState, w: &WatchData| {
+                let (bm_r, bm_resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+                ui.painter().circle_filled(
+                    bm_r.center(),
+                    18.0,
+                    if bm_resp.hovered() || state.save_dialog.is_some() { Color32::from_white_alpha(38) } else { Color32::from_white_alpha(22) },
+                );
+                paint_bookmark_icon(ui.painter(), bm_r.center(), state.save_dialog.is_some());
+                if bm_resp.on_hover_text("Save").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", w.video_id);
+                    state.open_save_dialog(w.video_id.clone(), thumb, bm_r.left_bottom(), backend);
+                }
+            };
+
+            let draw_download_btn = |ui: &mut Ui, state: &mut YoutubeState, w: &WatchData| {
+                let (dl_r, dl_resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
+                ui.painter().circle_filled(
+                    dl_r.center(),
+                    18.0,
+                    if dl_resp.hovered() { Color32::from_white_alpha(38) } else { Color32::from_white_alpha(22) },
+                );
+                yt_icon(ui, dl_r.center(), 20.0, "bytes://yt-icons/download.png", include_bytes!("../../assets/yt-icons/download.png"), Color32::WHITE);
+                if dl_resp.on_hover_text("Download").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    state.saved_toast = Some("Downloading — check Downloads tab".into());
+                    backend.request(Req::YtDownload { video_id: w.video_id.clone(), title: w.title.clone() });
+                }
+            };
+
+            let draw_more_btn = |ui: &mut Ui, state: &mut YoutubeState| {
+                ui.scope(|ui| {
+                    let v = ui.visuals_mut();
+                    v.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(22);
+                    v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(36);
+                    v.widgets.open.weak_bg_fill = Color32::from_white_alpha(40);
+                    v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                    v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                    v.widgets.inactive.corner_radius = CornerRadius::same(18);
+                    v.widgets.hovered.corner_radius = CornerRadius::same(18);
+                    v.widgets.open.corner_radius = CornerRadius::same(18);
+                    ui.spacing_mut().button_padding = vec2(10.0, 8.0);
+                    ui.menu_button(RichText::new("⋯").size(16.0).color(Color32::WHITE), |ui| {
+                        ui.set_min_width(190.0);
+                        if ui.button("⧉  Picture-in-Picture (OS PiP)").clicked() {
+                            toggle_os_pip(ui.ctx(), state);
+                            ui.close();
+                        }
+                        if ui.selectable_label(state.stats_for_nerds, "Stats for nerds").clicked() {
+                            state.stats_for_nerds = !state.stats_for_nerds;
+                            ui.close();
+                        }
+                    });
+                });
+            };
+
             ui.horizontal(|ui| {
                 if let Some(av) = &w.channel_avatar {
                     let (ar, aresp) = ui.allocate_exact_size(vec2(40.0, 40.0), Sense::click());
@@ -2266,151 +2802,26 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                         backend.request(Req::YtSubscribe { channel_id: cid.clone(), on: !w.subscribed });
                     }
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-
-                    // Circular ⋯ More menu (OS PiP, Stats for nerds)
-                    ui.scope(|ui| {
-                        let v = ui.visuals_mut();
-                        v.widgets.inactive.weak_bg_fill = Color32::from_white_alpha(22);
-                        v.widgets.hovered.weak_bg_fill = Color32::from_white_alpha(36);
-                        v.widgets.open.weak_bg_fill = Color32::from_white_alpha(40);
-                        v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
-                        v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
-                        v.widgets.inactive.corner_radius = CornerRadius::same(18);
-                        v.widgets.hovered.corner_radius = CornerRadius::same(18);
-                        v.widgets.open.corner_radius = CornerRadius::same(18);
-                        ui.spacing_mut().button_padding = vec2(10.0, 8.0);
-                        ui.menu_button(RichText::new("⋯").size(16.0).color(Color32::WHITE), |ui| {
-                            ui.set_min_width(190.0);
-                            if ui.button("⧉  Picture-in-Picture (OS PiP)").clicked() {
-                                toggle_os_pip(ui.ctx(), state);
-                                ui.close();
-                            }
-                            if ui.selectable_label(state.stats_for_nerds, "Stats for nerds").clicked() {
-                                state.stats_for_nerds = !state.stats_for_nerds;
-                                ui.close();
-                            }
-                        });
+                if !narrow_actions {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        draw_more_btn(ui, state);
+                        draw_download_btn(ui, state, &w);
+                        draw_save_btn(ui, state, &w);
+                        draw_share_btn(ui, state, &w);
+                        draw_like_dislike(ui, state, &w);
                     });
-
-                    // Circular Download button (official YouTube download icon)
-                    let (dl_r, dl_resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-                    ui.painter().circle_filled(
-                        dl_r.center(),
-                        18.0,
-                        if dl_resp.hovered() { Color32::from_white_alpha(38) } else { Color32::from_white_alpha(22) },
-                    );
-                    yt_icon(ui, dl_r.center(), 20.0, "bytes://yt-icons/download.png", include_bytes!("../../assets/yt-icons/download.png"), Color32::WHITE);
-                    if dl_resp.on_hover_text("Download").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        state.saved_toast = Some("Downloading video to Videos/yt-rs...".into());
-                        backend.request(Req::YtDownload { video_id: w.video_id.clone(), title: w.title.clone() });
-                    }
-
-                    // Circular Save / Bookmark button (opens Save to... popover)
-                    let (bm_r, bm_resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-                    ui.painter().circle_filled(
-                        bm_r.center(),
-                        18.0,
-                        if bm_resp.hovered() || state.save_dialog.is_some() { Color32::from_white_alpha(38) } else { Color32::from_white_alpha(22) },
-                    );
-                    paint_bookmark_icon(ui.painter(), bm_r.center(), state.save_dialog.is_some());
-                    if bm_resp.on_hover_text("Save").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", w.video_id);
-                        state.open_save_dialog(w.video_id.clone(), thumb, bm_r.left_bottom(), backend);
-                    }
-
-                    // Circular Share button (official curved YouTube share arrow)
-                    let (sh_r, sh_resp) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::click());
-                    ui.painter().circle_filled(
-                        sh_r.center(),
-                        18.0,
-                        if sh_resp.hovered() || state.share_open { Color32::from_white_alpha(38) } else { Color32::from_white_alpha(22) },
-                    );
-                    yt_icon(ui, sh_r.center(), 20.0, "bytes://yt-icons/share.png", include_bytes!("../../assets/yt-icons/share.png"), Color32::WHITE);
-                    if sh_resp.on_hover_text("Share").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                        state.share_open = !state.share_open;
-                    }
-
-                    // Unified YouTube Like | Dislike pill (crisp monochrome white vector thumbs + optimistic state)
-                    egui::Frame::new()
-                        .fill(Color32::from_white_alpha(22))
-                        .corner_radius(CornerRadius::same(18))
-                        .inner_margin(egui::Margin::symmetric(12, 6))
-                        .show(ui, |ui| {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                // Right-to-left: Dislike on right, divider, Like + count on left
-                                let dis_text = state.dislikes.filter(|&n| n > 0).map(fmt_compact);
-                                let dis_w = if dis_text.is_some() { 56.0 } else { 26.0 };
-                                let (dr, dresp) = ui.allocate_exact_size(vec2(dis_w, 24.0), Sense::click());
-                                let dis_col = if w.disliked { Color32::from_rgb(62, 166, 255) } else { Color32::WHITE };
-                                if w.disliked {
-                                    yt_icon(ui, pos2(dr.left() + 10.0, dr.center().y), 19.0, "bytes://yt-icons/thumb_down_filled.png", include_bytes!("../../assets/yt-icons/thumb_down_filled.png"), dis_col);
-                                } else {
-                                    yt_icon(ui, pos2(dr.left() + 10.0, dr.center().y), 19.0, "bytes://yt-icons/thumb_down.png", include_bytes!("../../assets/yt-icons/thumb_down.png"), dis_col);
-                                }
-                                if let Some(dt) = &dis_text {
-                                    ui.painter().text(pos2(dr.left() + 26.0, dr.center().y), Align2::LEFT_CENTER, dt, egui::FontId::proportional(13.0), dis_col);
-                                }
-                                if dresp.on_hover_text("I dislike this").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                    let next = if w.disliked { None } else { Some(false) };
-                                    if let Some(wm) = &mut state.watch {
-                                        wm.disliked = next == Some(false);
-                                        if wm.disliked {
-                                            wm.liked = false;
-                                        }
-                                    }
-                                    backend.request(Req::YtRate { video_id: w.video_id.clone(), like: next });
-                                }
-
-                                let (div_r, _) = ui.allocate_exact_size(vec2(1.0, 18.0), Sense::hover());
-                                ui.painter().line_segment([div_r.center_top(), div_r.center_bottom()], egui::Stroke::new(1.0, Color32::from_white_alpha(45)));
-
-                                let like_w = if w.like_count.is_empty() { 26.0 } else { 28.0 + w.like_count.len() as f32 * 8.0 };
-                                let (lr, lresp) = ui.allocate_exact_size(vec2(like_w, 24.0), Sense::click());
-                                let like_col = if w.liked { Color32::from_rgb(62, 166, 255) } else { Color32::WHITE };
-                                if w.liked {
-                                    yt_icon(ui, pos2(lr.left() + 10.0, lr.center().y), 19.0, "bytes://yt-icons/thumb_up_filled.png", include_bytes!("../../assets/yt-icons/thumb_up_filled.png"), like_col);
-                                } else {
-                                    yt_icon(ui, pos2(lr.left() + 10.0, lr.center().y), 19.0, "bytes://yt-icons/thumb_up.png", include_bytes!("../../assets/yt-icons/thumb_up.png"), like_col);
-                                }
-                                if !w.like_count.is_empty() {
-                                    ui.painter().text(pos2(lr.left() + 26.0, lr.center().y), Align2::LEFT_CENTER, &w.like_count, egui::FontId::proportional(13.0), like_col);
-                                }
-                                if lresp.on_hover_text(if w.liked { "Unlike" } else { "I like this" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                                    let next = if w.liked { None } else { Some(true) };
-                                    if let Some(wm) = &mut state.watch {
-                                        wm.liked = next == Some(true);
-                                        if wm.liked {
-                                            wm.disliked = false;
-                                        }
-                                    }
-                                    backend.request(Req::YtRate { video_id: w.video_id.clone(), like: next });
-                                }
-                            });
-                        });
-                });
+                }
             });
-
-            // Share with timestamp popover box
-            if state.share_open {
-                ui.add_space(6.0);
-                let sec = state.status.position as u64;
-                let url = if state.share_with_time && sec > 0 {
-                    format!("https://youtu.be/{}?t={sec}", w.video_id)
-                } else {
-                    format!("https://youtu.be/{}", w.video_id)
-                };
-                egui::Frame::group(ui.style()).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.monospace(&url);
-                        if ui.button("Copy").clicked() {
-                            ui.ctx().copy_text(url.clone());
-                            state.share_open = false;
-                        }
-                        ui.checkbox(&mut state.share_with_time, format!("Start at {}", fmt_secs(sec as f64)));
-                    });
+            if narrow_actions {
+                ui.add_space(8.0);
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    draw_like_dislike(ui, state, &w);
+                    draw_share_btn(ui, state, &w);
+                    draw_save_btn(ui, state, &w);
+                    draw_download_btn(ui, state, &w);
+                    draw_more_btn(ui, state);
                 });
             }
 
@@ -2736,9 +3147,9 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
         if !state.live_chat_closed
             && let Some(tok) = state.live_chat_token.clone()
         {
-            let is_live_now = state.plan.as_ref().is_some_and(|p| p.is_live);
+            let is_live_now = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
             let now = ui.input(|i| i.time);
-            if now - state.live_chat_last_poll >= 4.0 {
+            if now - state.live_chat_last_poll >= 3.5 {
                 state.live_chat_last_poll = now;
                 if is_live_now {
                     backend.request(Req::YtLiveChat(tok));
@@ -2748,53 +3159,133 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
             }
             egui::Frame::new()
-                .fill(Color32::from_rgb(16, 16, 18))
-                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(26)))
+                .fill(Color32::from_rgb(15, 15, 16))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(28)))
                 .corner_radius(CornerRadius::same(12))
                 .inner_margin(egui::Margin::symmetric(12, 10))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
-                        if is_live_now {
-                            ui.colored_label(Color32::from_rgb(255, 65, 65), "●");
-                            ui.label(RichText::new("Live chat").size(14.5).strong().color(Color32::WHITE));
-                        } else {
-                            ui.label(RichText::new("Top chat replay  ⌄").size(14.5).color(Color32::WHITE));
-                        }
+                        let title = if is_live_now { "Top chat  ⌄" } else { "Top chat replay  ⌄" };
+                        ui.label(RichText::new(title).size(15.0).color(Color32::WHITE));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if ui.add(egui::Button::new(RichText::new("✕").size(14.0).color(Color32::from_gray(200))).frame(false)).on_hover_text("Hide chat").clicked() {
+                            if ui
+                                .add(egui::Button::new(RichText::new("✕").size(14.5).color(Color32::from_gray(205))).frame(false))
+                                .on_hover_text("Hide chat")
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
                                 state.live_chat_closed = true;
                             }
                         });
                     });
+                    ui.add_space(4.0);
                     ui.separator();
+                    ui.add_space(4.0);
                     egui::ScrollArea::vertical()
                         .id_salt("yt-live-chat")
-                        .max_height(300.0)
+                        .min_scrolled_height(380.0)
+                        .max_height(420.0)
                         .stick_to_bottom(true)
                         .show(ui, |ui| {
                             if state.live_chat.is_empty() {
-                                ui.add_space(20.0);
-                                ui.label(RichText::new(if is_live_now { "Waiting for live chat messages..." } else { "Loading chat replay..." }).small().weak());
-                                ui.add_space(20.0);
+                                ui.add_space(36.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.spinner();
+                                    ui.add_space(6.0);
+                                    ui.label(
+                                        RichText::new(if is_live_now { "Connecting to live chat..." } else { "Loading chat replay..." })
+                                            .size(12.5)
+                                            .color(Color32::from_gray(155)),
+                                    );
+                                });
+                                ui.add_space(36.0);
                             } else {
                                 for m in &state.live_chat {
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.label(RichText::new(&m.author).small().strong().color(Color32::from_rgb(160, 200, 255)));
-                                        ui.label(RichText::new(&m.text).small().color(Color32::from_gray(235)));
-                                    });
-                                    ui.add_space(3.0);
+                                    if let Some(amt) = &m.superchat_amount {
+                                        egui::Frame::new()
+                                            .fill(Color32::from_rgb(30, 88, 175))
+                                            .corner_radius(CornerRadius::same(8))
+                                            .inner_margin(egui::Margin::symmetric(10, 6))
+                                            .show(ui, |ui| {
+                                                ui.horizontal(|ui| {
+                                                    let (av_r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                                                    if let Some(av) = &m.avatar {
+                                                        paint_cover_image(ui, av, av_r, 12.0);
+                                                    } else {
+                                                        ui.painter().circle_filled(av_r.center(), 12.0, Color32::from_gray(60));
+                                                    }
+                                                    ui.add_space(6.0);
+                                                    ui.vertical(|ui| {
+                                                        ui.label(RichText::new(format!("{}  •  {amt}", m.author)).size(12.5).strong().color(Color32::WHITE));
+                                                        if !m.text.is_empty() {
+                                                            ui.label(RichText::new(&m.text).size(12.5).color(Color32::from_gray(245)));
+                                                        }
+                                                    });
+                                                });
+                                            });
+                                        ui.add_space(6.0);
+                                    } else {
+                                        ui.horizontal_top(|ui| {
+                                            let (av_r, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                                            if let Some(av) = &m.avatar {
+                                                paint_cover_image(ui, av, av_r, 12.0);
+                                            } else {
+                                                ui.painter().circle_filled(av_r.center(), 12.0, Color32::from_gray(50));
+                                            }
+                                            ui.add_space(8.0);
+                                            let mut job = egui::text::LayoutJob::default();
+                                            let author_color = if m.is_owner {
+                                                Color32::from_rgb(255, 214, 0)
+                                            } else {
+                                                Color32::from_gray(165)
+                                            };
+                                            job.append(
+                                                &m.author,
+                                                0.0,
+                                                egui::TextFormat {
+                                                    font_id: egui::FontId::proportional(12.5),
+                                                    color: author_color,
+                                                    ..Default::default()
+                                                },
+                                            );
+                                            job.append(
+                                                "  ",
+                                                0.0,
+                                                egui::TextFormat {
+                                                    font_id: egui::FontId::proportional(12.5),
+                                                    color: Color32::TRANSPARENT,
+                                                    ..Default::default()
+                                                },
+                                            );
+                                            job.append(
+                                                &m.text,
+                                                0.0,
+                                                egui::TextFormat {
+                                                    font_id: egui::FontId::proportional(12.8),
+                                                    color: Color32::from_gray(240),
+                                                    ..Default::default()
+                                                },
+                                            );
+                                            ui.add(egui::Label::new(job).wrap());
+                                        });
+                                        ui.add_space(6.0);
+                                    }
                                 }
                             }
                         });
-                    if !is_live_now {
-                        ui.separator();
-                        ui.add_space(4.0);
-                        ui.label(
-                            RichText::new("Live chat replay is on. Messages that appeared when the stream was live will show up here.")
-                                .size(11.5)
-                                .color(Color32::from_gray(150)),
-                        );
-                    }
+                    ui.add_space(6.0);
+                    egui::Frame::new()
+                        .fill(Color32::from_rgb(28, 28, 30))
+                        .corner_radius(CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(10, 8))
+                        .show(ui, |ui| {
+                            let notice = if is_live_now {
+                                "Welcome to live chat! Remember to guard your privacy and abide by our community guidelines."
+                            } else {
+                                "Live chat replay is on. Messages that appeared when the stream was live will show up here."
+                            };
+                            ui.label(RichText::new(notice).size(11.5).color(Color32::from_gray(175)));
+                        });
                 });
             ui.add_space(10.0);
         }
@@ -2850,13 +3341,21 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
         });
         ui.add_space(8.0);
         // Inline hover preview in Up Next (tracked frame-wide by finish_hover_frame).
-        let allow_up_hover = state.save_dialog.is_none() && !ui.ctx().any_popup_open();
+        let allow_up_hover = state.settings.video_previews && state.save_dialog.is_none() && !ui.ctx().any_popup_open();
 
         if let Some(up_list) = state.watch.as_ref().map(|w| w.up_next.clone()) {
-            let row_w = ui.available_width();
+            let row_w = (ui.available_width() - 6.0).max(240.0);
+            let thumb_w = (row_w * 0.44).clamp(132.0, 168.0).floor();
+            let thumb_h = (thumb_w * 9.0 / 16.0).floor();
+            let info_w = (row_w - thumb_w - 8.0 - 26.0).max(80.0);
             for card in &up_list {
+                if state.hidden_videos.contains(&card.video_id)
+                    || card.channel_id.as_ref().is_some_and(|cid| state.hidden_channels.contains(cid))
+                {
+                    continue;
+                }
                 let row_origin = ui.cursor().min;
-                let row_rect = Rect::from_min_size(row_origin, vec2(row_w, 94.0));
+                let row_rect = Rect::from_min_size(row_origin, vec2(row_w, thumb_h));
                 let is_hov = allow_up_hover && ui.rect_contains_pointer(row_rect);
                 if is_hov {
                     state.hover_seen_this_frame = Some(card.video_id.clone());
@@ -2869,12 +3368,18 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     && state.hover_player.is_some();
 
                 ui.horizontal_top(|ui| {
-                    let (trect, tresp) = ui.allocate_exact_size(vec2(168.0, 94.0), Sense::click());
+                    ui.spacing_mut().item_spacing.x = 0.0;
+                    let (trect, tresp) = ui.allocate_exact_size(vec2(thumb_w, thumb_h), Sense::click());
                     paint_cover_image(ui, &card.thumbnail, trect, 8.0);
+                    let mut preview_pos: Option<(f64, f64)> = None;
                     if is_playing_preview
                         && let Some(hp) = &state.hover_player
                     {
                         hp.paint(ui, trect, use_opengl);
+                        let st = hp.status();
+                        if st.position > 1.0 && st.duration > 1.0 {
+                            preview_pos = Some((st.position, st.duration));
+                        }
                     }
                     // Duration / LIVE badge overlaid in bottom-right of thumbnail
                     let badge = if card.is_live { "LIVE" } else { card.duration_text.as_str() };
@@ -2885,25 +3390,78 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                         ui.painter().rect_filled(br, CornerRadius::same(4), bg);
                         ui.painter().galley(br.min + vec2(4.0, 2.0), g, Color32::WHITE);
                     }
-                    if tresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    // Hover Overlay Controls (Quick Actions): Watch later + Add to queue in top-right of thumbnail
+                    let mut overlay_clicked = false;
+                    if is_hov {
+                        let wl_rect = Rect::from_min_size(pos2(trect.right() - 30.0, trect.top() + 5.0), vec2(25.0, 25.0));
+                        let q_rect = Rect::from_min_size(pos2(trect.right() - 30.0, trect.top() + 34.0), vec2(25.0, 25.0));
+                        let wl_resp = ui.interact(wl_rect, ui.scope_id().with(("up-wl", &card.video_id)), Sense::click());
+                        let q_resp = ui.interact(q_rect, ui.scope_id().with(("up-q", &card.video_id)), Sense::click());
+                        ui.painter().rect_filled(wl_rect, CornerRadius::same(6), Color32::from_black_alpha(if wl_resp.hovered() { 235 } else { 190 }));
+                        yt_icon(ui, wl_rect.center(), 15.0, "bytes://yt-icons/watch_later.png", include_bytes!("../../assets/yt-icons/watch_later.png"), Color32::WHITE);
+                        ui.painter().rect_filled(q_rect, CornerRadius::same(6), Color32::from_black_alpha(if q_resp.hovered() { 235 } else { 190 }));
+                        ui.painter().text(q_rect.center(), Align2::CENTER_CENTER, crate::theme::icon::LIST_PLUS, egui::FontId::proportional(14.0), Color32::WHITE);
+                        if wl_resp.on_hover_text("Watch later").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            overlay_clicked = true;
+                            state.last_saved_thumb = Some((card.video_id.clone(), card.thumbnail.clone()));
+                            backend.request(Req::YtSaveToPlaylist { playlist_id: "WL".into(), video_id: card.video_id.clone() });
+                        }
+                        if q_resp.on_hover_text("Add to queue").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            overlay_clicked = true;
+                            state.queue.push(card.clone());
+                            state.saved_toast = Some("Added to queue".into());
+                        }
+                    }
+                    if !overlay_clicked && tresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        // Seamless click-through: preserve inline preview timestamp when opening
+                        if let Some((p, d)) = preview_pos
+                            && !state.incognito
+                        {
+                            state.watch_progress.insert(card.video_id.clone(), (p, d));
+                        }
                         state.stop_hover();
                         *nav = YtNav::Watch(card.video_id.clone());
                     }
-                    ui.add_space(6.0);
-                    let info_w = (row_w - 176.0 - 26.0).max(100.0);
-                    ui.allocate_ui(vec2(info_w, 94.0), |ui| {
+                    ui.add_space(8.0);
+                    ui.allocate_ui(vec2(info_w, thumb_h), |ui| {
                         ui.set_min_width(info_w);
                         ui.set_max_width(info_w);
                         ui.vertical(|ui| {
-                            if ui.add(egui::Label::new(RichText::new(&card.title).size(13.2).strong().color(Color32::from_gray(242))).wrap().sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            let short_title = truncate_ellipsis(&card.title, 46);
+                            let title_resp = ui
+                                .add(
+                                    egui::Label::new(RichText::new(&short_title).size(13.2).strong().color(Color32::from_gray(242)))
+                                        .wrap()
+                                        .sense(Sense::click()),
+                                )
+                                .on_hover_text(&card.title)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if title_resp.clicked() {
+                                if let Some((p, d)) = preview_pos
+                                    && !state.incognito
+                                {
+                                    state.watch_progress.insert(card.video_id.clone(), (p, d));
+                                }
                                 state.stop_hover();
                                 *nav = YtNav::Watch(card.video_id.clone());
                             }
-                            ui.add_space(2.0);
-                            ui.label(RichText::new(&card.channel_name).size(12.0).color(Color32::from_gray(168)));
+                            if !card.channel_name.is_empty() {
+                                let ch_resp = ui.add(
+                                    egui::Label::new(RichText::new(&card.channel_name).size(12.0).color(Color32::from_gray(176)))
+                                        .truncate()
+                                        .sense(Sense::click()),
+                                );
+                                if let Some(cid) = &card.channel_id
+                                    && ch_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                {
+                                    state.stop_hover();
+                                    *nav = YtNav::Channel(cid.clone());
+                                }
+                            }
                             let sub = [card.views_text.as_str(), card.published_text.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("  •  ");
                             if !sub.is_empty() {
-                                ui.label(RichText::new(sub).size(11.8).color(Color32::from_gray(162)));
+                                ui.add(egui::Label::new(RichText::new(sub).size(11.8).color(Color32::from_gray(162))).truncate());
                             }
                         });
                     });
@@ -2977,49 +3535,249 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
     nav
 }
 
-/// Floating corner mini-player when navigating away from Watch while a video plays.
+/// Sleek YouTube-style floating corner Miniplayer (PiP) when navigating away from Watch
+/// or scrolling past the video player while a video is active.
 pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_opengl: bool) -> YtNav {
     let mut nav = YtNav::None;
     if !state.status.active {
         return nav;
     }
     let Some(vid_id) = state.active_video_id.clone() else { return nav };
+    let card_w = 368.0_f32;
+    let vid_h = 207.0_f32; // exact 16:9
+    let status = state.status.clone();
+    let dur = status.duration.max(0.0);
+    let pos = status.position.clamp(0.0, dur.max(0.001));
+    let is_live = state.plan.as_ref().is_some_and(|p| p.is_live);
+    let title = state
+        .watch
+        .as_ref()
+        .map(|w| w.title.clone())
+        .or_else(|| state.plan.as_ref().map(|p| p.title.clone()))
+        .unwrap_or_else(|| "Now playing".into());
+    let channel = state
+        .watch
+        .as_ref()
+        .map(|w| w.channel_name.clone())
+        .or_else(|| state.plan.as_ref().map(|p| p.author.clone()))
+        .unwrap_or_default();
+
     egui::Area::new(egui::Id::unique("yt-corner-mini"))
         .order(egui::Order::Foreground)
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -16.0))
+        .anchor(Align2::RIGHT_BOTTOM, vec2(-18.0, -18.0))
         .show(ctx, |ui| {
-            egui::Frame::window(ui.style()).show(ui, |ui| {
-                ui.set_width(304.0);
-                ui.set_max_width(304.0);
-                ui.vertical(|ui| {
-                    let (rect, resp) = ui.allocate_exact_size(vec2(304.0, 171.0), Sense::click());
-                    ui.painter().rect_filled(rect, CornerRadius::same(6), Color32::BLACK);
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(24, 24, 24))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(26)))
+                .corner_radius(CornerRadius::same(14))
+                .shadow(egui::Shadow {
+                    offset: [0, 8],
+                    blur: 24,
+                    spread: 2,
+                    color: Color32::from_black_alpha(165),
+                })
+                .inner_margin(egui::Margin::ZERO)
+                .show(ui, |ui| {
+                    ui.set_width(card_w);
+                    ui.set_max_width(card_w);
+                    ui.spacing_mut().item_spacing = Vec2::ZERO;
+
+                    // 1. 16:9 live video surface with hover scrim, Expand / Close / Play-Pause, and interactive red seekbar
+                    let (vrect, vresp) = ui.allocate_exact_size(vec2(card_w, vid_h), Sense::click());
+                    ui.painter().rect_filled(
+                        vrect,
+                        CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 },
+                        Color32::BLACK,
+                    );
                     if let Some(player) = &state.player {
-                        player.paint(ui, rect, use_opengl);
+                        player.paint(ui, vrect, use_opengl);
                     }
-                    if resp.clicked() {
-                        nav = YtNav::Watch(vid_id.clone());
-                    }
-                    ui.add_space(4.0);
-                    ui.horizontal(|ui| {
-                        if let Some(player) = &state.player {
-                            let pp_glyph = if state.status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
-                            if icon_btn(ui, pp_glyph, "Play / Pause").clicked() {
+
+                    let hovered = ui.rect_contains_pointer(vrect);
+                    let show_overlay = hovered || status.paused;
+                    let mut overlay_clicked = false;
+
+                    if show_overlay {
+                        // Subtle dark vignette over the video when hovered or paused
+                        ui.painter().rect_filled(
+                            vrect,
+                            CornerRadius { nw: 14, ne: 14, sw: 0, se: 0 },
+                            Color32::from_black_alpha(if hovered { 105 } else { 75 }),
+                        );
+
+                        // Top-left: Expand back to Watch page
+                        let exp_r = Rect::from_min_size(pos2(vrect.left() + 10.0, vrect.top() + 10.0), vec2(30.0, 30.0));
+                        let exp_resp = ui.interact(exp_r, ui.scope_id().with("mini-expand"), Sense::click());
+                        ui.painter().circle_filled(
+                            exp_r.center(),
+                            15.0,
+                            Color32::from_black_alpha(if exp_resp.hovered() { 210 } else { 145 }),
+                        );
+                        ui.painter().text(exp_r.center(), Align2::CENTER_CENTER, "⤢", egui::FontId::proportional(15.0), Color32::WHITE);
+                        if exp_resp.on_hover_text("Expand").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            overlay_clicked = true;
+                            nav = YtNav::Watch(vid_id.clone());
+                        }
+
+                        // Top-right: Close miniplayer
+                        let cls_r = Rect::from_min_size(pos2(vrect.right() - 40.0, vrect.top() + 10.0), vec2(30.0, 30.0));
+                        let cls_resp = ui.interact(cls_r, ui.scope_id().with("mini-close"), Sense::click());
+                        ui.painter().circle_filled(
+                            cls_r.center(),
+                            15.0,
+                            Color32::from_black_alpha(if cls_resp.hovered() { 210 } else { 145 }),
+                        );
+                        ui.painter().text(cls_r.center(), Align2::CENTER_CENTER, "✕", egui::FontId::proportional(13.5), Color32::WHITE);
+                        if cls_resp.on_hover_text("Close miniplayer").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            overlay_clicked = true;
+                            if let Some(player) = &state.player {
+                                player.stop();
+                            }
+                        }
+
+                        // Center: Large circular Play / Pause button
+                        let pp_r = Rect::from_center_size(vrect.center(), vec2(46.0, 46.0));
+                        let pp_resp = ui.interact(pp_r, ui.scope_id().with("mini-pp"), Sense::click());
+                        ui.painter().circle_filled(
+                            pp_r.center(),
+                            23.0,
+                            Color32::from_black_alpha(if pp_resp.hovered() { 215 } else { 155 }),
+                        );
+                        let pp_glyph = if status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
+                        super::widgets::icon_at(ui, pp_r.center(), pp_glyph, 20.0, Color32::WHITE);
+                        if pp_resp
+                            .on_hover_text(if status.paused { "Play" } else { "Pause" })
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .clicked()
+                        {
+                            overlay_clicked = true;
+                            if let Some(player) = &state.player {
                                 let _ = player.toggle_pause();
                             }
                         }
-                        let title = state.watch.as_ref().map(|w| w.title.as_str()).unwrap_or("Now playing");
-                        ui.add_sized([220.0, 24.0], egui::Label::new(title).truncate());
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if icon_btn(ui, crate::theme::icon::X, "Close mini player").clicked()
-                                && let Some(player) = &state.player
-                            {
-                                player.stop();
-                            }
+
+                        // Bottom-right timestamp / LIVE pill
+                        let time_badge = if is_live {
+                            "● LIVE".to_owned()
+                        } else if dur > 0.0 {
+                            format!("{} / {}", fmt_secs(pos), fmt_secs(dur))
+                        } else {
+                            String::new()
+                        };
+                        if !time_badge.is_empty() {
+                            let bg = if is_live { Color32::from_rgb(204, 0, 0) } else { Color32::from_black_alpha(190) };
+                            let g = ui.painter().layout_no_wrap(time_badge, egui::FontId::proportional(11.0), Color32::WHITE);
+                            let br = Rect::from_min_size(pos2(vrect.right() - g.size().x - 16.0, vrect.bottom() - g.size().y - 12.0), g.size() + vec2(8.0, 4.0));
+                            ui.painter().rect_filled(br, CornerRadius::same(4), bg);
+                            ui.painter().galley(br.min + vec2(4.0, 2.0), g, Color32::WHITE);
+                        }
+                    }
+
+                    // Interactive YouTube red progress bar along the bottom edge of the video
+                    if !is_live && dur > 0.5 {
+                        let bar_h = if hovered { 5.0 } else { 3.0 };
+                        let hit_rect = Rect::from_min_max(pos2(vrect.left(), vrect.bottom() - 10.0), pos2(vrect.right(), vrect.bottom()));
+                        let bar_rect = Rect::from_min_max(pos2(vrect.left(), vrect.bottom() - bar_h), pos2(vrect.right(), vrect.bottom()));
+                        let seek_resp = ui.interact(hit_rect, ui.scope_id().with("mini-seek"), Sense::click_and_drag());
+                        let frac = (pos / dur).clamp(0.0, 1.0) as f32;
+                        ui.painter().rect_filled(bar_rect, CornerRadius::ZERO, Color32::from_white_alpha(65));
+                        let played_rect = Rect::from_min_size(bar_rect.min, vec2(bar_rect.width() * frac, bar_rect.height()));
+                        ui.painter().rect_filled(played_rect, CornerRadius::ZERO, Color32::from_rgb(255, 0, 51));
+                        if hovered || seek_resp.dragged() {
+                            ui.painter().circle_filled(pos2(played_rect.right(), bar_rect.center().y), 5.5, Color32::from_rgb(255, 0, 51));
+                        }
+                        if (seek_resp.clicked() || seek_resp.dragged())
+                            && let Some(ptr) = seek_resp.interact_pointer_pos()
+                            && let Some(player) = &state.player
+                        {
+                            overlay_clicked = true;
+                            let f = ((ptr.x - bar_rect.left()) / bar_rect.width().max(1.0)).clamp(0.0, 1.0) as f64;
+                            let _ = player.seek_abs(f * dur);
+                        }
+                    }
+
+                    if !overlay_clicked && vresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                        nav = YtNav::Watch(vid_id.clone());
+                    }
+
+                    // 2. Clean bottom metadata & quick-controls strip
+                    egui::Frame::NONE
+                        .inner_margin(egui::Margin::symmetric(12, 10))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                // Left: Title + Channel name (click to return to Watch page)
+                                let text_w = (card_w - 24.0 - 118.0).max(120.0);
+                                let info_resp = ui
+                                    .allocate_ui(vec2(text_w, 36.0), |ui| {
+                                        ui.set_min_width(text_w);
+                                        ui.set_max_width(text_w);
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 2.0;
+                                            let tr = ui.add(
+                                                egui::Label::new(RichText::new(&title).size(13.2).strong().color(Color32::WHITE))
+                                                    .truncate()
+                                                    .sense(Sense::click()),
+                                            );
+                                            let cr = if !channel.is_empty() {
+                                                Some(ui.add(
+                                                    egui::Label::new(RichText::new(&channel).size(11.8).color(Color32::from_gray(165)))
+                                                        .truncate()
+                                                        .sense(Sense::click()),
+                                                ))
+                                            } else {
+                                                None
+                                            };
+                                            tr.clicked() || cr.is_some_and(|r| r.clicked())
+                                        })
+                                        .inner
+                                    })
+                                    .inner;
+                                if info_resp {
+                                    nav = YtNav::Watch(vid_id.clone());
+                                }
+
+                                // Right: Compact circular Play/Pause, Mute, Expand, Close buttons
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.spacing_mut().item_spacing.x = 4.0;
+                                    let mini_btn = |ui: &mut Ui, glyph: &str, tip: &str| -> bool {
+                                        let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                                        if resp.hovered() {
+                                            ui.painter().circle_filled(r.center(), 13.0, Color32::from_white_alpha(26));
+                                        }
+                                        ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, egui::FontId::proportional(13.5), Color32::from_gray(235));
+                                        resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                    };
+                                    let mini_icon = |ui: &mut Ui, glyph: char, tip: &str| -> bool {
+                                        let (r, resp) = ui.allocate_exact_size(vec2(26.0, 26.0), Sense::click());
+                                        if resp.hovered() {
+                                            ui.painter().circle_filled(r.center(), 13.0, Color32::from_white_alpha(26));
+                                        }
+                                        super::widgets::icon_at(ui, r.center(), glyph, 14.5, Color32::from_gray(235));
+                                        resp.on_hover_text(tip).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                    };
+                                    if mini_btn(ui, "✕", "Close miniplayer")
+                                        && let Some(player) = &state.player
+                                    {
+                                        player.stop();
+                                    }
+                                    if mini_btn(ui, "⤢", "Expand to Watch") {
+                                        nav = YtNav::Watch(vid_id.clone());
+                                    }
+                                    if let Some(player) = &state.player {
+                                        let mute_glyph = if status.muted { crate::theme::icon::VOLUME_X } else { crate::theme::icon::VOLUME_2 };
+                                        if mini_icon(ui, mute_glyph, if status.muted { "Unmute" } else { "Mute" }) {
+                                            let _ = player.set_muted(!status.muted);
+                                        }
+                                        let pp_glyph = if status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
+                                        if mini_icon(ui, pp_glyph, if status.paused { "Play" } else { "Pause" }) {
+                                            let _ = player.toggle_pause();
+                                        }
+                                    }
+                                });
+                            });
                         });
-                    });
                 });
-            });
         });
     nav
 }
@@ -3045,7 +3803,7 @@ fn video_grid(ui: &mut Ui, videos: &[VideoCard], state: &mut YoutubeState, backe
         })
         .collect();
 
-    let allow_hover = state.save_dialog.is_none() && !ui.ctx().any_popup_open();
+    let allow_hover = state.settings.video_previews && state.save_dialog.is_none() && !ui.ctx().any_popup_open();
 
     for row in visible.chunks(cols) {
         ui.horizontal_top(|ui| {
@@ -3186,8 +3944,29 @@ fn video_grid(ui: &mut Ui, videos: &[VideoCard], state: &mut YoutubeState, backe
                             ui.painter().galley(brect.min + vec2(4.0, 2.0), galley, Color32::WHITE);
                         }
 
-                        // Smooth curvy circular top-right Mute/Unmute + CC buttons on hovered card
+                        // Smooth curvy circular top-right Mute/Unmute + CC buttons AND top-left Watch later + Queue quick actions on hovered card
                         if is_hovered {
+                            let wl_rect = Rect::from_min_size(pos2(trect.left() + 8.0, trect.top() + 8.0), vec2(32.0, 32.0));
+                            let q_rect = Rect::from_min_size(pos2(trect.left() + 8.0, trect.top() + 44.0), vec2(32.0, 32.0));
+
+                            let wl_resp = ui.interact(wl_rect, egui::Id::unique(("yt-hover-wl", &card.video_id)), Sense::click());
+                            ui.painter().circle_filled(wl_rect.center(), 15.5, Color32::from_black_alpha(if wl_resp.hovered() { 205 } else { 135 }));
+                            yt_icon(ui, wl_rect.center(), 18.0, "bytes://yt-icons/watch_later.png", include_bytes!("../../assets/yt-icons/watch_later.png"), Color32::WHITE);
+                            if wl_resp.on_hover_text("Watch later").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                overlay_clicked = true;
+                                state.last_saved_thumb = Some((card.video_id.clone(), card.thumbnail.clone()));
+                                backend.request(Req::YtSaveToPlaylist { playlist_id: "WL".into(), video_id: card.video_id.clone() });
+                            }
+
+                            let q_resp = ui.interact(q_rect, egui::Id::unique(("yt-hover-q", &card.video_id)), Sense::click());
+                            ui.painter().circle_filled(q_rect.center(), 15.5, Color32::from_black_alpha(if q_resp.hovered() { 205 } else { 135 }));
+                            super::widgets::icon_at(ui, q_rect.center(), crate::theme::icon::LIST_PLUS, 15.0, Color32::WHITE);
+                            if q_resp.on_hover_text("Add to queue").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                overlay_clicked = true;
+                                state.queue.push((*card).clone());
+                                state.saved_toast = Some("Added to queue".into());
+                            }
+
                             let mute_rect = Rect::from_min_size(pos2(trect.right() - 42.0, trect.top() + 8.0), vec2(34.0, 34.0));
                             let cc_rect = Rect::from_min_size(pos2(trect.right() - 42.0, trect.top() + 48.0), vec2(34.0, 34.0));
 
@@ -3491,6 +4270,11 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                     osd_msg = Some("Frame ▶".into());
                 }
             }
+            if i.key_pressed(egui::Key::X) {
+                let next = if (state.status.speed - 2.0).abs() < 0.05 { 1.0 } else { 2.0 };
+                let _ = player.set_speed(next);
+                osd_msg = Some(if next > 1.5 { "2x".into() } else { "1x (Normal)".into() });
+            }
             if i.key_pressed(egui::Key::ArrowUp) {
                 let v = (state.status.volume + 5.0).clamp(0.0, 100.0);
                 let _ = player.set_volume(v);
@@ -3581,7 +4365,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 let status = state.status.clone();
                 let dur = status.duration.max(1.0);
                 let mut pos = status.position.clamp(0.0, dur);
-                let is_live = state.plan.as_ref().is_some_and(|p| p.is_live);
+                let is_live = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
 
                 // Top title fade + title
                 if let Some(title) = state.watch.as_ref().map(|w| w.title.as_str()).filter(|s| !s.is_empty()) {
@@ -4063,41 +4847,54 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                 let _ = player.toggle_pause();
             }
             ui.add_space(6.0);
-            let mut vol = state.status.volume;
-            let vol_g = if state.status.muted || vol <= 0.1 {
-                crate::theme::icon::VOLUME_X
-            } else if vol < 50.0 {
-                crate::theme::icon::VOLUME_1
+            // Compact frosted circular Mute button that expands a thin white slider on hover (like YouTube Shorts)
+            let vol = state.status.volume;
+            let vol_w = if state.volume_expanded { 114.0 } else { 38.0 };
+            let (vol_rect, _) = ui.allocate_exact_size(vec2(vol_w, 38.0), Sense::hover());
+            let vol_hovered = ui.rect_contains_pointer(vol_rect.expand(4.0));
+            ui.painter().rect_filled(vol_rect, CornerRadius::same(19), Color32::from_black_alpha(135));
+            let mute_r = Rect::from_min_size(vol_rect.min, vec2(38.0, 38.0));
+            let mute_resp = ui.interact(mute_r, egui::Id::unique("yt-shorts-mute"), Sense::click());
+            if state.status.muted || vol <= 0.1 {
+                yt_icon(ui, mute_r.center(), 19.0, "bytes://yt-icons/volume_mute.png", include_bytes!("../../assets/yt-icons/volume_mute.png"), Color32::WHITE);
             } else {
-                crate::theme::icon::VOLUME_2
-            };
-            // Frosted pill holding mute icon + compact volume slider (like YouTube Shorts)
-            egui::Frame::new()
-                .fill(Color32::from_black_alpha(130))
-                .corner_radius(CornerRadius::same(19))
-                .inner_margin(egui::Margin { left: 4, right: 10, top: 2, bottom: 2 })
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let (vr, vresp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
-                        super::widgets::icon_at(ui, vr.center(), vol_g, 16.0, Color32::WHITE);
-                        if vresp.on_hover_text("Mute (M)").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            let _ = player.set_muted(!state.status.muted);
-                        }
-                        ui.spacing_mut().slider_width = 68.0;
-                        if ui.add(egui::Slider::new(&mut vol, 0.0..=100.0).show_value(false)).changed() {
-                            let _ = player.set_volume(vol);
-                        }
-                    });
-                });
+                yt_icon(ui, mute_r.center(), 19.0, "bytes://yt-icons/volume_on.png", include_bytes!("../../assets/yt-icons/volume_on.png"), Color32::WHITE);
+            }
+            if mute_resp.on_hover_text("Mute (m)").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let _ = player.set_muted(!state.status.muted);
+            }
+            let mut dragging_vol = false;
+            if state.volume_expanded {
+                let sl_hit = Rect::from_min_max(pos2(vol_rect.left() + 38.0, vol_rect.top() + 6.0), pos2(vol_rect.right() - 12.0, vol_rect.bottom() - 6.0));
+                let sl_resp = ui.interact(sl_hit, egui::Id::unique("yt-shorts-vol-slider"), Sense::click_and_drag());
+                dragging_vol = sl_resp.dragged();
+                let vfrac = if state.status.muted { 0.0 } else { (vol / 100.0).clamp(0.0, 1.0) as f32 };
+                let tr = Rect::from_min_max(pos2(sl_hit.left(), sl_hit.center().y - 1.5), pos2(sl_hit.right(), sl_hit.center().y + 1.5));
+                ui.painter().rect_filled(tr, CornerRadius::same(2), Color32::from_white_alpha(80));
+                let kx = tr.left() + tr.width() * vfrac;
+                ui.painter().rect_filled(Rect::from_min_max(tr.left_top(), pos2(kx, tr.bottom())), CornerRadius::same(2), Color32::WHITE);
+                ui.painter().circle_filled(pos2(kx, tr.center().y), 5.5, Color32::WHITE);
+                if (sl_resp.clicked() || sl_resp.dragged())
+                    && let Some(ptr) = sl_resp.interact_pointer_pos()
+                {
+                    let nv = ((ptr.x - tr.left()) / tr.width().max(1.0)).clamp(0.0, 1.0) as f64 * 100.0;
+                    let _ = player.set_muted(false);
+                    let _ = player.set_volume(nv);
+                }
+            }
+            state.volume_expanded = vol_hovered || dragging_vol;
         }
         // Top-right `⋮` Playback Settings menu (matching YouTube Shorts' real 3-dot panel)
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let pos = state.status.position;
             ui.menu_button(RichText::new("⋮").size(18.0).color(Color32::WHITE), |ui| {
-                ui.set_min_width(220.0);
+                ui.set_min_width(225.0);
                 if ui.button("☰  Description").clicked() {
                     state.show_desc = !state.show_desc;
                     ui.close();
+                }
+                if ui.selectable_label(state.ambient_mode, "☼  Ambient mode").clicked() {
+                    state.ambient_mode = !state.ambient_mode;
                 }
                 ui.menu_button("🔖  Save to playlist", |ui| {
                     if ui.button("Watch later").clicked() {
@@ -4169,7 +4966,8 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                             let lbl = format!("{} ({})", v.label, v.codec.label());
                             if ui.selectable_label(i == state.active_quality_idx, lbl).clicked() {
                                 state.active_quality_idx = i;
-                                state.preferred_height = v.height;
+                                state.preferred_height = v.quality_tier();
+                                state.show_osd(format!("Quality: {}", v.label), ui.ctx().input(|i| i.time));
                                 state.start_current_plan(pos);
                                 ui.close();
                             }
@@ -4284,28 +5082,71 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
 
     // ---- Adjacent Right Action Column (70px wide, guaranteed clear of far-right Up/Down arrows)
     let action_x = vid_rect.right() + 14.0;
-    let action_rect = Rect::from_min_size(pos2(action_x, vid_rect.bottom() - 320.0), vec2(72.0, 315.0));
+    let action_rect = Rect::from_min_size(pos2(action_x, (vid_rect.bottom() - 400.0).max(vid_rect.top())), vec2(74.0, 395.0));
     let mut act_ui = ui.new_child(egui::UiBuilder::new().max_rect(action_rect));
     act_ui.vertical_centered(|ui| {
         let liked = watch_info.as_ref().is_some_and(|w| w.liked);
+        let disliked = watch_info.as_ref().is_some_and(|w| w.disliked);
         let like_lbl = watch_info.as_ref().map(|w| w.like_count.as_str()).filter(|s| !s.is_empty()).unwrap_or("Like");
-        if shorts_glyph_btn(ui, crate::theme::icon::HEART, like_lbl, liked).clicked() {
+        let like_resp = if liked {
+            shorts_icon_btn(ui, "bytes://yt-icons/thumb_up_filled.png", include_bytes!("../../assets/yt-icons/thumb_up_filled.png"), like_lbl, true)
+        } else {
+            shorts_icon_btn(ui, "bytes://yt-icons/thumb_up.png", include_bytes!("../../assets/yt-icons/thumb_up.png"), like_lbl, false)
+        };
+        if like_resp.clicked() {
             let next = if liked { None } else { Some(true) };
+            if let Some(wm) = &mut state.watch {
+                wm.liked = !liked;
+                if wm.liked {
+                    wm.disliked = false;
+                }
+            }
             backend.request(Req::YtRate { video_id: current.video_id.clone(), like: next });
         }
         ui.add_space(10.0);
         let dislike_lbl = state.dislikes.filter(|&n| n > 0).map(fmt_compact).unwrap_or_else(|| "Dislike".into());
-        if shorts_glyph_btn(ui, crate::theme::icon::THUMBS_DOWN, &dislike_lbl, false).clicked() {
-            backend.request(Req::YtRate { video_id: current.video_id.clone(), like: Some(false) });
+        let dislike_resp = if disliked {
+            shorts_icon_btn(ui, "bytes://yt-icons/thumb_down_filled.png", include_bytes!("../../assets/yt-icons/thumb_down_filled.png"), &dislike_lbl, true)
+        } else {
+            shorts_icon_btn(ui, "bytes://yt-icons/thumb_down.png", include_bytes!("../../assets/yt-icons/thumb_down.png"), &dislike_lbl, false)
+        };
+        if dislike_resp.clicked() {
+            let next = if disliked { None } else { Some(false) };
+            if let Some(wm) = &mut state.watch {
+                wm.disliked = !disliked;
+                if wm.disliked {
+                    wm.liked = false;
+                }
+            }
+            backend.request(Req::YtRate { video_id: current.video_id.clone(), like: next });
         }
         ui.add_space(10.0);
-        if shorts_glyph_btn(ui, crate::theme::icon::LIST_CHECKS, "Comments", state.shorts_comments_open).clicked() {
+        let cmt_resp = shorts_icon_btn(ui, "bytes://yt-icons/comment_filled.png", include_bytes!("../../assets/yt-icons/comment_filled.png"), "Comments", state.shorts_comments_open);
+        if cmt_resp.clicked() {
             state.shorts_comments_open = !state.shorts_comments_open;
         }
-        ui.add_space(10.0);
-        if shorts_glyph_btn(ui, crate::theme::icon::CHEVRON_RIGHT, "Share", false).clicked() {
-            ui.ctx().copy_text(format!("https://youtube.com/shorts/{}", current.video_id));
-            state.saved_toast = Some("Copied Shorts link".into());
+        ui.add_space(8.0);
+        // Save / Bookmark button
+        let (sv_r, sv_resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
+        let sv_bg = if state.save_dialog.is_some() {
+            Color32::WHITE
+        } else if sv_resp.hovered() {
+            Color32::from_white_alpha(40)
+        } else {
+            Color32::from_white_alpha(24)
+        };
+        ui.painter().circle_filled(sv_r.center(), 24.0, sv_bg);
+        paint_bookmark_icon(ui.painter(), sv_r.center(), state.save_dialog.is_some());
+        ui.add_space(2.0);
+        ui.add(egui::Label::new(RichText::new("Save").size(12.0).color(Color32::from_gray(232))).extend());
+        if sv_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            let thumb = format!("https://i.ytimg.com/vi/{}/oar2.jpg", current.video_id);
+            state.open_save_dialog(current.video_id.clone(), thumb, sv_r.left_top() - vec2(320.0, 0.0), backend);
+        }
+        ui.add_space(8.0);
+        if shorts_icon_btn(ui, "bytes://yt-icons/share_filled.png", include_bytes!("../../assets/yt-icons/share_filled.png"), "Share", state.share_open).clicked() {
+            state.share_target = Some((current.video_id.clone(), true));
+            state.share_open = true;
         }
     });
 
@@ -4372,6 +5213,138 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         ui.ctx().request_repaint();
     }
 
+    // Native YouTube Shorts Comments side panel (floating beside the Short, matching real YouTube)
+    if state.shorts_comments_open {
+        let vid_id = current.video_id.clone();
+        if state.comments_requested_for.as_deref() != Some(vid_id.as_str())
+            && let Some(tok) = state.watch.as_ref().and_then(|w| w.comments_token.clone())
+        {
+            state.comments_requested_for = Some(vid_id.clone());
+            state.comments_loading = true;
+            backend.request(Req::YtComments {
+                video_id: vid_id.clone(),
+                continuation: tok,
+                append: false,
+            });
+        }
+        let panel_w = 340.0_f32.min((full_rect.width() * 0.42).max(260.0));
+        let panel_h = (vid_h - 16.0).max(320.0);
+        let panel_pos = pos2((full_rect.right() - panel_w - 64.0).max(full_rect.left() + 8.0), full_rect.top() + 8.0);
+        egui::Area::new(egui::Id::unique("yt-shorts-comments-panel"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(panel_pos)
+            .constrain(true)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(20, 20, 22))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(26)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.set_min_size(vec2(panel_w - 28.0, panel_h - 28.0));
+                        ui.set_max_size(vec2(panel_w - 28.0, panel_h - 28.0));
+                        ui.horizontal(|ui| {
+                            let hdr = if !state.comments.total_text.is_empty() {
+                                state.comments.total_text.clone()
+                            } else if !state.comments.comments.is_empty() {
+                                format!("Comments ({})", state.comments.comments.len())
+                            } else {
+                                "Comments".into()
+                            };
+                            ui.label(RichText::new(hdr).size(15.5).strong().color(Color32::WHITE));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(egui::Button::new(RichText::new("✕").size(15.0).color(Color32::from_gray(215))).frame(false))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    state.shorts_comments_open = false;
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(6.0);
+                        egui::ScrollArea::vertical().id_salt("yt-shorts-comments-scroll").show(ui, |ui| {
+                            if state.comments_loading && state.comments.comments.is_empty() {
+                                ui.add_space(24.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.spinner();
+                                    ui.add_space(6.0);
+                                    ui.label(RichText::new("Loading comments...").weak());
+                                });
+                            } else if state.comments.comments.is_empty() {
+                                ui.add_space(24.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(RichText::new("No comments yet.").weak());
+                                });
+                            } else {
+                                let mut acts: Vec<String> = Vec::new();
+                                for c in &mut state.comments.comments {
+                                    ui.horizontal_top(|ui| {
+                                        let (av_r, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+                                        if let Some(av) = &c.avatar {
+                                            paint_cover_image(ui, av, av_r, 15.0);
+                                        } else {
+                                            ui.painter().circle_filled(av_r.center(), 15.0, Color32::from_gray(45));
+                                        }
+                                        ui.add_space(8.0);
+                                        ui.vertical(|ui| {
+                                            ui.horizontal(|ui| {
+                                                ui.label(RichText::new(&c.author).size(12.2).strong().color(Color32::from_gray(235)));
+                                                if !c.published.is_empty() {
+                                                    ui.label(RichText::new(&c.published).size(11.2).color(Color32::from_gray(150)));
+                                                }
+                                            });
+                                            ui.add(egui::Label::new(RichText::new(&c.text).size(12.8).color(Color32::from_gray(240))).wrap());
+                                            ui.add_space(4.0);
+                                            ui.horizontal(|ui| {
+                                                ui.spacing_mut().item_spacing.x = 6.0;
+                                                let (lr, lresp) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::click());
+                                                if c.liked {
+                                                    yt_icon(ui, lr.center(), 15.0, "bytes://yt-icons/thumb_up_filled.png", include_bytes!("../../assets/yt-icons/thumb_up_filled.png"), Color32::WHITE);
+                                                } else {
+                                                    yt_icon(ui, lr.center(), 15.0, "bytes://yt-icons/thumb_up.png", include_bytes!("../../assets/yt-icons/thumb_up.png"), Color32::from_gray(195));
+                                                }
+                                                if lresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                                    c.liked = !c.liked;
+                                                    if c.liked {
+                                                        c.disliked = false;
+                                                        if let Some(a) = c.like_action.clone() {
+                                                            acts.push(a);
+                                                        }
+                                                    } else if let Some(a) = c.unlike_action.clone() {
+                                                        acts.push(a);
+                                                    }
+                                                }
+                                                let ltxt = if c.liked && !c.likes_liked.is_empty() { c.likes_liked.as_str() } else { c.likes.as_str() };
+                                                if !ltxt.is_empty() && ltxt != "0" {
+                                                    ui.label(RichText::new(ltxt).size(11.5).color(Color32::from_gray(170)));
+                                                }
+                                            });
+                                        });
+                                    });
+                                    ui.add_space(10.0);
+                                }
+                                for a in acts {
+                                    backend.request(Req::YtCommentAction(a));
+                                }
+                                if let Some(tok) = state.comments.continuation.clone()
+                                    && !state.comments_loading
+                                    && ui
+                                        .add(egui::Button::new(RichText::new("Show more comments").size(12.5).color(Color32::WHITE)).fill(Color32::from_white_alpha(20)).corner_radius(CornerRadius::same(14)))
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                {
+                                    state.comments_loading = true;
+                                    backend.request(Req::YtComments { video_id: vid_id.clone(), continuation: tok, append: true });
+                                }
+                            }
+                        });
+                    });
+            });
+    }
+
     if state.show_desc
         && let Some(w) = &watch_info
         && !w.description.is_empty()
@@ -4395,19 +5368,20 @@ fn circle_overlay_btn(ui: &mut Ui, glyph: char, tooltip: &str) -> egui::Response
     resp.on_hover_text(tooltip).on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn shorts_glyph_btn(ui: &mut Ui, glyph: char, label: &str, active: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(46.0, 46.0), Sense::click());
+fn shorts_icon_btn(ui: &mut Ui, uri: &'static str, bytes: &'static [u8], label: &str, active: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(48.0, 48.0), Sense::click());
     let bg = if active {
         Color32::WHITE
     } else if resp.hovered() {
-        Color32::from_white_alpha(38)
+        Color32::from_white_alpha(40)
     } else {
-        Color32::from_white_alpha(22)
+        Color32::from_white_alpha(24)
     };
     let fg = if active { Color32::BLACK } else { Color32::WHITE };
-    ui.painter().circle_filled(rect.center(), 23.0, bg);
-    super::widgets::icon_at(ui, rect.center(), glyph, 18.0, fg);
-    ui.add(egui::Label::new(RichText::new(label).small().color(Color32::from_gray(225))).extend());
+    ui.painter().circle_filled(rect.center(), 24.0, bg);
+    yt_icon(ui, rect.center(), 22.0, uri, bytes, fg);
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(RichText::new(label).size(12.0).color(Color32::from_gray(232))).extend());
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
@@ -4607,13 +5581,12 @@ fn shorts_shelf(ui: &mut Ui, shorts: &[VideoCard], state: &mut YoutubeState, bac
         return nav;
     }
 
-    // Header: Red Shorts icon + bold "Shorts"
+    // Header: Official Red YouTube Shorts icon + bold "Shorts"
     ui.horizontal(|ui| {
-        let (ir, _) = ui.allocate_exact_size(vec2(22.0, 22.0), Sense::hover());
-        ui.painter().rect_filled(ir.shrink2(vec2(3.0, 1.0)), CornerRadius::same(5), Color32::from_rgb(255, 0, 35));
-        ui.painter().text(ir.center(), Align2::CENTER_CENTER, "▶", egui::FontId::proportional(10.0), Color32::WHITE);
-        ui.add_space(4.0);
-        ui.label(RichText::new("Shorts").size(18.0).strong().color(Color32::WHITE));
+        let (ir, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+        yt_icon(ui, ir.center(), 22.0, "bytes://yt-icons/shorts_filled.png", include_bytes!("../../assets/yt-icons/shorts_filled.png"), Color32::from_rgb(255, 0, 51));
+        ui.add_space(6.0);
+        ui.label(RichText::new("Shorts").size(19.0).strong().color(Color32::WHITE));
     });
     ui.add_space(10.0);
 
@@ -4624,7 +5597,7 @@ fn shorts_shelf(ui: &mut Ui, shorts: &[VideoCard], state: &mut YoutubeState, bac
     let thumb_h = (card_w * 16.0 / 9.0).round().min(360.0);
     let card_h = thumb_h + 74.0;
 
-    let allow_hover = state.save_dialog.is_none() && !ui.ctx().any_popup_open();
+    let allow_hover = state.settings.video_previews && state.save_dialog.is_none() && !ui.ctx().any_popup_open();
 
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
@@ -4647,7 +5620,7 @@ fn shorts_shelf(ui: &mut Ui, shorts: &[VideoCard], state: &mut YoutubeState, bac
                     paint_cover_image(ui, &card.thumbnail, trect, 12.0);
                     if tresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                         state.stop_hover();
-                        nav = YtNav::Short((*card).clone());
+                        nav = YtNav::Short(Box::new((*card).clone()));
                     }
                     ui.add_space(8.0);
                     ui.horizontal_top(|ui| {
@@ -4659,7 +5632,7 @@ fn shorts_shelf(ui: &mut Ui, shorts: &[VideoCard], state: &mut YoutubeState, bac
                             ui.vertical(|ui| {
                                 if ui.add(egui::Label::new(RichText::new(&card.title).size(13.5).strong().color(Color32::from_gray(244))).wrap().sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                     state.stop_hover();
-                                    nav = YtNav::Short((*card).clone());
+                                    nav = YtNav::Short(Box::new((*card).clone()));
                                 }
                                 if !card.views_text.is_empty() {
                                     ui.add_space(2.0);
@@ -4996,6 +5969,14 @@ fn paint_yt_theater_icon(painter: &egui::Painter, c: egui::Pos2, theater: bool) 
     painter.text(c, Align2::CENTER_CENTER, arr, egui::FontId::proportional(9.5), Color32::WHITE);
 }
 
+/// Draw YouTube's crisp white Miniplayer / Picture-in-Picture icon (rounded frame with filled bottom-right inset).
+fn paint_yt_miniplayer_icon(painter: &egui::Painter, c: egui::Pos2) {
+    let outer = Rect::from_center_size(c, vec2(20.0, 15.0));
+    painter.rect_stroke(outer, CornerRadius::same(2), egui::Stroke::new(1.7, Color32::WHITE), egui::StrokeKind::Inside);
+    let inset = Rect::from_min_max(pos2(outer.center().x, outer.center().y - 0.5), pos2(outer.right() - 2.5, outer.bottom() - 2.5));
+    painter.rect_filled(inset, CornerRadius::same(1), Color32::WHITE);
+}
+
 /// YouTube's in-player floating translucent dark-glass Settings panel (Main + sub-views).
 /// Returns `true` if the pointer is inside or interacted with the panel.
 fn show_watch_settings_panel(ui: &mut Ui, vid_rect: Rect, state: &mut YoutubeState, pos: f64, now: f64) -> bool {
@@ -5219,7 +6200,8 @@ fn show_watch_settings_panel(ui: &mut Ui, vid_rect: Rect, state: &mut YoutubeSta
                         let lbl = format!("{} ({})", v.label, v.codec.label());
                         if check_row(ui, &lbl, i == state.active_quality_idx) {
                             state.active_quality_idx = i;
-                            state.preferred_height = v.height;
+                            state.preferred_height = v.quality_tier();
+                            state.show_osd(format!("Quality: {}", v.label), now);
                             state.start_current_plan(pos);
                             state.settings_menu = SettingsMenu::Closed;
                         }
@@ -5329,6 +6311,7 @@ pub fn show_shortcuts_modal(ctx: &egui::Context, state: &mut YoutubeState) {
                 row(&mut cols[0], "0 – 9", "Jump to 0% – 90%");
                 row(&mut cols[0], ", / .", "Frame step back / forward");
                 row(&mut cols[0], "< / >", "Speed down / up");
+                row(&mut cols[0], "X", "Toggle 2x / Normal speed");
                 row(&mut cols[0], "↑ / ↓", "Volume up / down 5%");
                 row(&mut cols[0], "M", "Mute / Unmute");
                 row(&mut cols[0], "C", "Toggle Captions (CC)");
@@ -5354,6 +6337,126 @@ pub fn show_shortcuts_modal(ctx: &egui::Context, state: &mut YoutubeState) {
         });
     if !open {
         state.shortcuts_open = false;
+    }
+}
+
+/// Real YouTube centered Share modal (WhatsApp, X, Facebook, Reddit, Email + rounded URL
+/// box with Copy pill + optional "Start at {time}" checkbox for Watch videos).
+pub fn show_share_modal(ctx: &egui::Context, state: &mut YoutubeState) {
+    if !state.share_open {
+        return;
+    }
+    let Some((vid, is_short)) = state.share_target.clone() else {
+        state.share_open = false;
+        return;
+    };
+    let sec = state.status.position.max(0.0) as u64;
+    let url = if is_short {
+        format!("https://youtube.com/shorts/{vid}")
+    } else if state.share_with_time && sec > 0 {
+        format!("https://youtu.be/{vid}?t={sec}")
+    } else {
+        format!("https://youtu.be/{vid}")
+    };
+
+    let mut open = true;
+    egui::Window::new("yt-share-modal")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
+        .fixed_size(vec2(450.0, if is_short { 210.0 } else { 246.0 }))
+        .frame(
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(33, 33, 33))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(26)))
+                .corner_radius(CornerRadius::same(14))
+                .inner_margin(egui::Margin::same(20)),
+        )
+        .show(ctx, |ui| {
+            // Header: "Share" + ✕
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("Share").size(16.0).strong().color(Color32::WHITE));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(egui::Button::new(RichText::new("✕").size(16.0).color(Color32::from_gray(220))).frame(false))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        open = false;
+                    }
+                });
+            });
+            ui.add_space(16.0);
+
+            // Colorful circular share targets row (WhatsApp, X, Facebook, Reddit, Email)
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 18.0;
+                let targets = [
+                    ("WhatsApp", "WA", Color32::from_rgb(37, 211, 102), format!("https://api.whatsapp.com/send?text={url}")),
+                    ("X", "𝕏", Color32::from_rgb(10, 10, 10), format!("https://twitter.com/intent/tweet?url={url}")),
+                    ("Facebook", "f", Color32::from_rgb(24, 119, 242), format!("https://www.facebook.com/sharer/sharer.php?u={url}")),
+                    ("Reddit", "r/", Color32::from_rgb(255, 69, 0), format!("https://www.reddit.com/submit?url={url}")),
+                    ("Email", "✉", Color32::from_rgb(118, 118, 118), format!("mailto:?body={url}")),
+                ];
+                for (name, glyph, bg, share_url) in targets {
+                    ui.vertical_centered(|ui| {
+                        let (r, resp) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::click());
+                        ui.painter().circle_filled(r.center(), 26.0, bg);
+                        if resp.hovered() {
+                            ui.painter().circle_stroke(r.center(), 26.0, egui::Stroke::new(2.0, Color32::from_white_alpha(120)));
+                        }
+                        ui.painter().text(r.center(), Align2::CENTER_CENTER, glyph, egui::FontId::proportional(20.0), Color32::WHITE);
+                        ui.add_space(5.0);
+                        ui.label(RichText::new(name).size(11.5).color(Color32::from_gray(215)));
+                        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            ui.ctx().open_url(egui::OpenUrl::new_tab(share_url));
+                            open = false;
+                        }
+                    });
+                }
+            });
+            ui.add_space(16.0);
+
+            // Rounded dark URL bar + Copy pill button
+            egui::Frame::NONE
+                .fill(Color32::from_rgb(18, 18, 18))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(28)))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let uw = (ui.available_width() - 78.0).max(160.0);
+                        ui.allocate_ui(vec2(uw, 28.0), |ui| {
+                            ui.set_min_width(uw);
+                            ui.set_max_width(uw);
+                            ui.centered_and_justified(|ui| {
+                                ui.add(egui::Label::new(RichText::new(&url).size(13.0).color(Color32::from_gray(235))).truncate());
+                            });
+                        });
+                        let copy_btn = egui::Button::new(RichText::new("Copy").size(13.0).strong().color(Color32::WHITE))
+                            .fill(Color32::from_rgb(62, 166, 255))
+                            .corner_radius(CornerRadius::same(16))
+                            .min_size(vec2(66.0, 32.0));
+                        if ui.add(copy_btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                            ui.ctx().copy_text(url.clone());
+                            state.saved_toast = Some("Link copied to clipboard".into());
+                            open = false;
+                        }
+                    });
+                });
+
+            if !is_short {
+                ui.add_space(10.0);
+                ui.checkbox(
+                    &mut state.share_with_time,
+                    RichText::new(format!("Start at {}", fmt_secs(sec as f64))).size(13.0).color(Color32::from_gray(220)),
+                );
+            }
+        });
+
+    if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        state.share_open = false;
     }
 }
 
@@ -5396,4 +6499,218 @@ pub fn show_rich_toast(ctx: &egui::Context, state: &mut YoutubeState) {
                     });
                 });
         });
+}
+
+fn truncate_ellipsis(s: &str, max_chars: usize) -> String {
+    let mut chars = s.chars();
+    let head: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        format!("{}...", head.trim_end())
+    } else {
+        s.to_owned()
+    }
+}
+
+fn fmt_bytes(bytes: u64) -> String {
+    const MIB: f64 = 1024.0 * 1024.0;
+    const KIB: f64 = 1024.0;
+    let b = bytes as f64;
+    if b >= 1024.0 * MIB {
+        format!("{:.2} GB", b / (1024.0 * MIB))
+    } else if b >= MIB {
+        format!("{:.1} MB", b / MIB)
+    } else if b >= KIB {
+        format!("{:.0} KB", b / KIB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn open_local_path(path: &std::path::Path) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(target_os = "windows")]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+}
+
+/// Dedicated YouTube Downloads tab: live streaming download progress bars + saved offline videos.
+pub fn show_downloads(ui: &mut Ui, state: &mut YoutubeState) -> YtNav {
+    let mut nav = YtNav::None;
+    let dl_dir = directories::UserDirs::new()
+        .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
+        .unwrap_or_else(|| std::path::PathBuf::from("."))
+        .join("yt-rs");
+
+    ui.horizontal(|ui| {
+        ui.label(RichText::new("Downloads").size(24.0).strong().color(Color32::WHITE));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let open_btn = egui::Button::new(RichText::new("Open folder").size(13.0).color(Color32::WHITE))
+                .fill(Color32::from_white_alpha(20))
+                .corner_radius(CornerRadius::same(16))
+                .min_size(vec2(106.0, 32.0));
+            if ui.add(open_btn).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                let _ = std::fs::create_dir_all(&dl_dir);
+                open_local_path(&dl_dir);
+            }
+        });
+    });
+    ui.add_space(4.0);
+    ui.label(RichText::new(format!("Saved to {}", dl_dir.display())).size(12.5).color(Color32::from_gray(155)));
+    ui.add_space(16.0);
+
+    // 1. Active & recent session downloads with real-time progress bar
+    if !state.downloads.is_empty() {
+        ui.label(RichText::new("Active & recent").size(15.5).strong().color(Color32::WHITE));
+        ui.add_space(8.0);
+        for task in &state.downloads {
+            let thumb = format!("https://i.ytimg.com/vi/{}/mqdefault.jpg", task.video_id);
+            let frac = match task.total {
+                Some(t) if t > 0 => (task.downloaded as f32 / t as f32).clamp(0.0, 1.0),
+                _ => if task.done { 1.0 } else { 0.0 },
+            };
+            egui::Frame::new()
+                .fill(Color32::from_white_alpha(12))
+                .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(18)))
+                .corner_radius(CornerRadius::same(12))
+                .inner_margin(egui::Margin::same(12))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let (tr, _) = ui.allocate_exact_size(vec2(128.0, 72.0), Sense::hover());
+                        paint_cover_image(ui, &thumb, tr, 8.0);
+                        ui.add_space(12.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&task.title).size(14.0).strong().color(Color32::WHITE));
+                            ui.add_space(6.0);
+                            if task.done {
+                                let size_str = fmt_bytes(task.downloaded);
+                                ui.label(RichText::new(format!("Completed • {size_str}")).size(12.5).color(Color32::from_rgb(100, 220, 130)));
+                            } else {
+                                let pct = (frac * 100.0).round() as u32;
+                                let detail = match task.total {
+                                    Some(t) if t > 0 => format!("Downloading {pct}%  •  {} / {}", fmt_bytes(task.downloaded), fmt_bytes(t)),
+                                    _ => format!("Downloading  •  {}", fmt_bytes(task.downloaded)),
+                                };
+                                ui.label(RichText::new(detail).size(12.5).color(Color32::from_gray(205)));
+                                ui.add_space(4.0);
+                                let bar_w = (ui.available_width() - 16.0).clamp(160.0, 420.0);
+                                let (bar_r, _) = ui.allocate_exact_size(vec2(bar_w, 6.0), Sense::hover());
+                                ui.painter().rect_filled(bar_r, CornerRadius::same(3), Color32::from_white_alpha(28));
+                                let fill_r = Rect::from_min_size(bar_r.min, vec2(bar_r.width() * frac, bar_r.height()));
+                                ui.painter().rect_filled(fill_r, CornerRadius::same(3), Color32::from_rgb(62, 166, 255));
+                            }
+                            if let Some(p) = &task.path
+                                && task.done
+                            {
+                                ui.add_space(6.0);
+                                ui.horizontal(|ui| {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Play file").size(12.0).color(Color32::BLACK))
+                                                .fill(Color32::WHITE)
+                                                .corner_radius(CornerRadius::same(14)),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        open_local_path(std::path::Path::new(p));
+                                    }
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("Open on YouTube").size(12.0).color(Color32::WHITE))
+                                                .fill(Color32::from_white_alpha(22))
+                                                .corner_radius(CornerRadius::same(14)),
+                                        )
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        nav = YtNav::Watch(task.video_id.clone());
+                                    }
+                                });
+                            }
+                        });
+                    });
+                });
+            ui.add_space(8.0);
+        }
+        ui.add_space(12.0);
+    }
+
+    // 2. Saved offline files on disk in ~/Videos/yt-rs
+    let mut files: Vec<(std::path::PathBuf, String, u64)> = std::fs::read_dir(&dl_dir)
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let p = e.path();
+            if !p.is_file() {
+                return None;
+            }
+            let name = p.file_name()?.to_string_lossy().into_owned();
+            let size = e.metadata().ok().map(|m| m.len()).unwrap_or(0);
+            Some((p, name, size))
+        })
+        .collect();
+    files.sort_by_key(|a| a.1.to_lowercase());
+
+    ui.label(RichText::new(format!("Saved videos ({})", files.len())).size(15.5).strong().color(Color32::WHITE));
+    ui.add_space(8.0);
+
+    if files.is_empty() && state.downloads.is_empty() {
+        ui.add_space(32.0);
+        ui.vertical_centered(|ui| {
+            ui.label(RichText::new("No downloads yet").size(17.0).strong().color(Color32::from_gray(220)));
+            ui.add_space(6.0);
+            ui.label(
+                RichText::new("Click the Download button on any video to save it offline and monitor its progress here.")
+                    .size(13.0)
+                    .color(Color32::from_gray(155)),
+            );
+        });
+    } else {
+        for (path, name, size) in files {
+            egui::Frame::new()
+                .fill(Color32::from_white_alpha(10))
+                .corner_radius(CornerRadius::same(10))
+                .inner_margin(egui::Margin::symmetric(14, 10))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&name).size(13.5).strong().color(Color32::from_gray(240)));
+                            ui.label(RichText::new(fmt_bytes(size)).size(12.0).color(Color32::from_gray(160)));
+                        });
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Delete").size(12.0).color(Color32::from_rgb(255, 130, 130)))
+                                        .fill(Color32::from_white_alpha(16))
+                                        .corner_radius(CornerRadius::same(14)),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                let _ = std::fs::remove_file(&path);
+                                state.saved_toast = Some("Deleted downloaded video".into());
+                            }
+                            if ui
+                                .add(
+                                    egui::Button::new(RichText::new("Play").size(12.0).strong().color(Color32::BLACK))
+                                        .fill(Color32::WHITE)
+                                        .corner_radius(CornerRadius::same(14)),
+                                )
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                open_local_path(&path);
+                            }
+                        });
+                    });
+                });
+            ui.add_space(6.0);
+        }
+    }
+    nav
 }

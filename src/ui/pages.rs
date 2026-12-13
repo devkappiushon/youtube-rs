@@ -141,17 +141,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     }
                     super::YtPage::Shorts => {
                         let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
-                        let nav = super::youtube::show_shorts_player(ui, &mut app.yt, &app.backend, use_gl);
-                        if app.yt.shorts_comments_open
-                            && let Some(vid) = app.yt.active_video_id.clone()
-                        {
-                            ui.add_space(12.0);
-                            ui.separator();
-                            ui.strong("Comments");
-                            ui.add_space(6.0);
-                            super::comments::panel_for(app, ui, &vid);
-                        }
-                        nav
+                        super::youtube::show_shorts_player(ui, &mut app.yt, &app.backend, use_gl)
                     }
                     super::YtPage::Subscriptions => {
                         if !app.logged_in {
@@ -227,30 +217,19 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                         }
                     }
                     super::YtPage::Search(q) => {
-                        ui.horizontal_wrapped(|ui| {
-                            for f in super::youtube::SearchFilter::ALL {
-                                let selected = app.yt.search_filter == f;
-                                if ui.add(egui::Button::new(f.label()).selected(selected)).clicked() && !selected {
-                                    app.yt.search_filter = f;
-                                    app.yt.loading_feed = true;
-                                    app.yt.last_continuation = None;
-                                    app.backend.request(crate::backend::Req::YtSearch {
-                                        query: q.clone(),
-                                        params: f.params().map(str::to_owned),
-                                        continuation: None,
-                                    });
-                                }
-                            }
-                        });
-                        ui.add_space(6.0);
                         let feed = app.yt.search.clone();
-                        super::youtube::show_feed(ui, &format!("Search: {q}"), &feed, &mut app.yt, &app.backend)
+                        super::youtube::show_search(ui, q, &feed, &mut app.yt, &app.backend)
                     }
                     super::YtPage::Watch(_) => {
                         let use_gl = crate::renderer::active() == crate::renderer::Renderer::OpenGl;
                         super::youtube::show_watch(ui, &mut app.yt, &app.backend, use_gl)
                     }
                     super::YtPage::Channel(_) => super::youtube::show_channel(ui, &mut app.yt, &app.backend),
+                    super::YtPage::Downloads => super::youtube::show_downloads(ui, &mut app.yt),
+                    super::YtPage::Settings => {
+                        super::yt_settings::show_yt_settings(app, ui);
+                        super::youtube::YtNav::None
+                    }
                 };
                 match nav {
                     super::youtube::YtNav::None => {}
@@ -260,7 +239,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                         if let Some(pos) = app.yt.shorts.videos.iter().position(|s| s.video_id == card.video_id) {
                             app.yt.shorts_idx = pos;
                         } else {
-                            app.yt.shorts.videos.insert(0, card);
+                            app.yt.shorts.videos.insert(0, *card);
                             app.yt.shorts_idx = 0;
                         }
                         app.actions.push(Action::Go(Page::YouTube(super::YtPage::Shorts)));
@@ -275,6 +254,16 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     super::youtube::YtNav::ToggleFullscreen => {
                         let next = !app.fullscreen;
                         app.set_fullscreen(ui.ctx(), next);
+                    }
+                    super::youtube::YtNav::MiniPlayer => {
+                        app.yt.watch_scrolled_past = false;
+                        let prev = app
+                            .back
+                            .iter()
+                            .rposition(|p| !matches!(p, Page::YouTube(super::YtPage::Watch(_))))
+                            .map(|idx| app.back[idx].clone())
+                            .unwrap_or(Page::YouTube(super::YtPage::Home));
+                        app.actions.push(Action::Go(prev));
                     }
                     super::youtube::YtNav::Chip(tok) => {
                         if matches!(yt_page, super::YtPage::Home) {
@@ -339,7 +328,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                 super::YtPage::LikedVideos => app.yt.liked_videos.continuation.clone(),
                 super::YtPage::Search(_) => app.yt.search.continuation.clone(),
                 super::YtPage::Channel(_) => app.yt.channel.as_ref().and_then(|c| c.continuation.clone()),
-                super::YtPage::Watch(_) => None,
+                super::YtPage::Watch(_) | super::YtPage::Downloads | super::YtPage::Settings => None,
             };
             if let Some(tok) = next_tok
                 && app.yt.last_continuation.as_deref() != Some(tok.as_str())
@@ -357,7 +346,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     super::YtPage::LikedVideos => app.backend.request(crate::backend::Req::YtLikedVideos(Some(tok))),
                     super::YtPage::Search(q) => app.backend.request(crate::backend::Req::YtSearch { query: q.clone(), params: None, continuation: Some(tok) }),
                     super::YtPage::Channel(id) => app.backend.request(crate::backend::Req::YtChannel { id: id.clone(), params: None, continuation: Some(tok) }),
-                    super::YtPage::Watch(_) => {}
+                    super::YtPage::Watch(_) | super::YtPage::Downloads | super::YtPage::Settings => {}
                 }
             }
         }

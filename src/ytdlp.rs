@@ -246,6 +246,156 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     Ok(s)
 }
 
+/// Last-resort full video `PlaybackPlan` resolution through `yt-dlp` when native InnerTube
+/// clients fail (e.g. age-restricted videos, PO-token / SABR enforcement, or client rotation).
+pub async fn playback_plan(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str) -> anyhow::Result<crate::innertube::PlaybackPlan> {
+    let bin = ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await?;
+    let runtime = if has_runtime() {
+        None
+    } else if let Some(node) = crate::node::installed(http, data_dir) {
+        Some(format!("node:{}", node.display()))
+    } else {
+        crate::node::fetch_later(http, data_dir);
+        match ensure(http, data_dir, QJS, QJS_REPO, QJS_ASSET, QJS_MAX_AGE).await {
+            Ok(p) => Some(format!("quickjs:{}", p.display())),
+            Err(_) => None,
+        }
+    };
+    let data_dir = data_dir.to_owned();
+    let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
+    tokio::task::spawn_blocking(move || run_video_plan(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie)).await?
+}
+
+fn run_video_plan(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str) -> anyhow::Result<crate::innertube::PlaybackPlan> {
+    let mut cmd = Command::new(bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["-J", "--no-playlist", "--no-warnings", "--ignore-config", "--no-check-formats"]);
+    if let Some(rt) = runtime {
+        cmd.args(["--js-runtimes", rt]);
+    }
+    cmd.args(crate::proxy::ytdlp_args());
+    crate::proxy::ytdlp_env(&mut cmd);
+    // Optional temp Netscape cookie jar when signed in
+    let cookie_path = if !cookie.trim().is_empty() {
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let p = data_dir.join(format!("ytdlp-vid-{}-{}.txt", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
+        if let Ok(mut f) = create_cookie_file(&p) {
+            use std::io::Write;
+            let _ = writeln!(f, "# Netscape HTTP Cookie File");
+            for pair in cookie.split(';') {
+                if let Some((k, v)) = pair.trim().split_once('=') {
+                    let _ = writeln!(f, ".youtube.com\tTRUE\t/\tTRUE\t0\t{}\t{}", k.trim(), v.trim());
+                }
+            }
+            cmd.arg("--cookies").arg(&p);
+            Some(p)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    cmd.arg(format!("https://www.youtube.com/watch?v={video_id}"));
+    let output = cmd.output();
+    if let Some(p) = cookie_path {
+        let _ = std::fs::remove_file(p);
+    }
+    let output = output?;
+    anyhow::ensure!(
+        output.status.success(),
+        "yt-dlp video fallback failed: {}",
+        String::from_utf8_lossy(&output.stderr).lines().last().unwrap_or("unknown error")
+    );
+    let info: Value = serde_json::from_slice(&output.stdout)?;
+    parse_ytdlp_plan(&info, video_id)
+}
+
+fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::innertube::PlaybackPlan> {
+    use crate::innertube::{AudioFormat, PlaybackPlan, VideoCodec, VideoFormat};
+
+    let title = info["title"].as_str().unwrap_or_default().to_owned();
+    let author = info["uploader"].as_str().or_else(|| info["channel"].as_str()).unwrap_or_default().to_owned();
+    let channel_id = info["channel_id"].as_str().unwrap_or_default().to_owned();
+    let duration_secs = info["duration"].as_u64().unwrap_or(0);
+    let is_live = info["is_live"].as_bool().unwrap_or(false);
+    let hls_manifest_url = info["manifest_url"].as_str().map(str::to_owned);
+
+    let formats = info["formats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut raw_videos: Vec<VideoFormat> = Vec::new();
+    let mut audios: Vec<AudioFormat> = Vec::new();
+
+    for f in formats {
+        let Some(url) = f["url"].as_str() else { continue };
+        let vcodec = f["vcodec"].as_str().unwrap_or("none");
+        let acodec = f["acodec"].as_str().unwrap_or("none");
+        let itag = f["format_id"].as_str().and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        if vcodec != "none" {
+            let codec = if vcodec.starts_with("av01") {
+                VideoCodec::Av01
+            } else if vcodec.starts_with("vp9") || vcodec.starts_with("vp09") {
+                VideoCodec::Vp9
+            } else if vcodec.starts_with("avc1") || vcodec.starts_with("h264") {
+                VideoCodec::Avc1
+            } else {
+                continue;
+            };
+            let width = f["width"].as_u64().unwrap_or(0) as u32;
+            let height = f["height"].as_u64().unwrap_or(0) as u32;
+            if height == 0 {
+                continue;
+            }
+            let fps = f["fps"].as_f64().unwrap_or(30.0).round() as u32;
+            let bitrate = (f["vbr"].as_f64().or_else(|| f["tbr"].as_f64()).unwrap_or(0.0) * 1000.0) as u64;
+            let label = if fps > 30 { format!("{height}p{fps}") } else { format!("{height}p") };
+            raw_videos.push(VideoFormat { itag, url: url.to_owned(), width, height, fps, bitrate, codec, label });
+        } else if acodec != "none" {
+            let opus = acodec.contains("opus");
+            let bitrate = (f["abr"].as_f64().or_else(|| f["tbr"].as_f64()).unwrap_or(0.0) * 1000.0) as u64;
+            let lang = f["language"].as_str().map(str::to_owned);
+            audios.push(AudioFormat { itag, url: url.to_owned(), bitrate, opus, lang, is_original: true });
+        }
+    }
+
+    raw_videos.sort_by(|a, b| {
+        b.height
+            .cmp(&a.height)
+            .then_with(|| b.fps.cmp(&a.fps))
+            .then_with(|| b.codec.cmp(&a.codec))
+            .then_with(|| b.bitrate.cmp(&a.bitrate))
+    });
+    let mut videos: Vec<VideoFormat> = Vec::new();
+    for v in raw_videos {
+        if !videos.iter().any(|e| e.height == v.height && e.fps == v.fps) {
+            videos.push(v);
+        }
+    }
+    audios.sort_by(|a, b| b.opus.cmp(&a.opus).then_with(|| b.bitrate.cmp(&a.bitrate)));
+    let best_audio = audios.first().cloned();
+    anyhow::ensure!(!videos.is_empty() || hls_manifest_url.is_some(), "yt-dlp returned no playable video formats");
+
+    Ok(PlaybackPlan {
+        video_id: video_id.to_owned(),
+        title,
+        author,
+        channel_id,
+        duration_secs,
+        is_live,
+        hls_manifest_url,
+        videos,
+        best_audio,
+        audios,
+        captions: Vec::new(),
+        loudness_db: None,
+        playback_url: None,
+        storyboard_spec: None,
+    })
+}
+
 // Cookie contents must be private from creation, even with a permissive umask.
 // Exclusive creation also rejects an existing file or symlink without touching it.
 fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {

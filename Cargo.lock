@@ -8156,8 +8156,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "ytm-rs"
-version = "0.4.2"
+name = "youtube-rs"
+version = "0.5.0-beta.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

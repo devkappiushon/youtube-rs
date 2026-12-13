@@ -308,12 +308,27 @@ pub struct PlaybackPlan {
     pub storyboard_spec: Option<String>,
 }
 
+impl VideoFormat {
+    /// Canonical YouTube resolution tier (e.g. `1080`, `720`, `480`, `2160`) parsed from
+    /// `qualityLabel` (falling back to the short dimension for portrait or height for landscape).
+    /// This keeps quality selection consistent across 16:9, 21:9 ultrawide, and 9:16 vertical videos.
+    pub fn quality_tier(&self) -> u32 {
+        let digits: String = self.label.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(tier) = digits.parse::<u32>()
+            && tier >= 144
+        {
+            return tier;
+        }
+        if self.height > self.width && self.width > 0 { self.width } else { self.height }
+    }
+}
+
 impl PlaybackPlan {
     /// Index of the best video format at or below `preferred_height` (falling back to the lowest available).
     pub fn pick_quality_index(&self, preferred_height: u32) -> usize {
         self.videos
             .iter()
-            .position(|v| v.height <= preferred_height)
+            .position(|v| v.quality_tier() <= preferred_height)
             .unwrap_or_else(|| self.videos.len().saturating_sub(1))
     }
 
@@ -344,7 +359,8 @@ pub fn extract_playback_plan(resp: &Value, video_id: &str) -> anyhow::Result<Pla
     let author = details["author"].as_str().unwrap_or_default().to_owned();
     let channel_id = details["channelId"].as_str().unwrap_or_default().to_owned();
     let duration_secs = details["lengthSeconds"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let is_live = details["isLiveContent"].as_bool().unwrap_or(false) && duration_secs == 0;
+    let is_live = details["isLive"].as_bool().unwrap_or(false)
+        || (details["isLiveContent"].as_bool().unwrap_or(false) && duration_secs == 0);
 
     let streaming = &resp["streamingData"];
     let hls_manifest_url = streaming["hlsManifestUrl"].as_str().map(str::to_owned);

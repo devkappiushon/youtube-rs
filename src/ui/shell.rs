@@ -351,7 +351,11 @@ fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Response) {
         }
     }
     if resp.clicked() {
-        app.sidebar_collapsed = !app.sidebar_collapsed;
+        if !app.music_mode && matches!(app.page, Page::YouTube(super::YtPage::Watch(_))) {
+            app.yt.watch_drawer_open = !app.yt.watch_drawer_open;
+        } else {
+            app.sidebar_collapsed = !app.sidebar_collapsed;
+        }
     }
 }
 
@@ -530,6 +534,9 @@ pub fn is_rail(app: &App) -> bool {
 
 /// How collapsed the sidebar is, 0 (full) to 1 (icon rail), eased over the toggle.
 pub fn sidebar_collapse(app: &App, ctx: &egui::Context) -> f32 {
+    if !app.music_mode && matches!(app.page, Page::YouTube(super::YtPage::Watch(_))) && app.yt.watch_drawer_open {
+        return 0.0;
+    }
     let t = ctx.animate_bool_with_time(egui::Id::unique("sidebar-collapse"), is_rail(app), 0.28 * theme::speed());
     // Ease in-out: starts and lands gently in both directions.
     t * t * (3.0 - 2.0 * t)
@@ -704,9 +711,42 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             *go_to = Some(page);
         }
     };
+    let yt_nav = |ui: &mut Ui, uri: &'static str, bytes: &'static [u8], label: &str, page: Page, active: bool, go: &mut Option<Page>| {
+        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), nav_h), Sense::click());
+        let mut resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+        if collapsed {
+            resp = resp.on_hover_text(label);
+        }
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.14);
+        let fill = if active { 0.10 + 0.03 * h } else { 0.07 * h };
+        if fill > 0.0 {
+            ui.painter().rect_filled(rect, 8.0, theme::glass(fill));
+        }
+        let fg = if active { Color32::WHITE } else { Color32::from_gray(225) };
+        let ix = rect.left() + icon_x;
+        let ir = Rect::from_center_size(pos2(ix, rect.center().y), vec2(21.0, 21.0));
+        egui::Image::from_bytes(uri, bytes).tint(fg).paint_at(ui, ir);
+        if a > 0.0 {
+            let text = ui.painter().layout_no_wrap(label.to_owned(), if active { theme::semibold(14.0) } else { theme::regular(14.0) }, Color32::WHITE);
+            ui.painter().galley(pos2(rect.left() + 48.0, rect.center().y - text.size().y / 2.0), text, theme::with_alpha(fg, a));
+        }
+        if resp.clicked() {
+            *go = Some(page);
+        }
+    };
     if !app.music_mode {
-        nav(ui, icon::HOUSE, "Home", Page::YouTube(super::YtPage::Home), matches!(p, Page::YouTube(super::YtPage::Home | super::YtPage::Watch(_) | super::YtPage::Search(_))), &mut go_to);
-        nav(ui, icon::PLAY, "Shorts", Page::YouTube(super::YtPage::Shorts), p == Page::YouTube(super::YtPage::Shorts), &mut go_to);
+        let on_home = matches!(p, Page::YouTube(super::YtPage::Home | super::YtPage::Watch(_) | super::YtPage::Search(_)));
+        let on_shorts = p == Page::YouTube(super::YtPage::Shorts);
+        if on_home {
+            yt_nav(ui, "bytes://yt-icons/home_filled.png", include_bytes!("../../assets/yt-icons/home_filled.png"), "Home", Page::YouTube(super::YtPage::Home), true, &mut go_to);
+        } else {
+            yt_nav(ui, "bytes://yt-icons/home.png", include_bytes!("../../assets/yt-icons/home.png"), "Home", Page::YouTube(super::YtPage::Home), false, &mut go_to);
+        }
+        if on_shorts {
+            yt_nav(ui, "bytes://yt-icons/shorts_filled.png", include_bytes!("../../assets/yt-icons/shorts_filled.png"), "Shorts", Page::YouTube(super::YtPage::Shorts), true, &mut go_to);
+        } else {
+            yt_nav(ui, "bytes://yt-icons/shorts.png", include_bytes!("../../assets/yt-icons/shorts.png"), "Shorts", Page::YouTube(super::YtPage::Shorts), false, &mut go_to);
+        }
     } else {
         nav(ui, icon::HOUSE, crate::tr!("settings-home"), Page::Home, p == Page::Home, &mut go_to);
         nav(ui, icon::COMPASS, crate::tr!("nav-explore"), Page::Explore, matches!(p, Page::Explore | Page::Mood(_)), &mut go_to);
@@ -758,11 +798,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                         Page::YouTube(super::YtPage::Search(q)) => q.as_str(),
                         _ => "",
                     };
-                    nav(ui, icon::MUSIC, "Music", Page::YouTube(super::YtPage::Search("Music".into())), cur_q == "Music", &mut go_to);
-                    nav(ui, icon::PLAY, "Movies & TV", Page::YouTube(super::YtPage::Search("Movies & TV".into())), cur_q == "Movies & TV", &mut go_to);
-                    nav(ui, icon::RADIO, "Live", Page::YouTube(super::YtPage::Search("Live".into())), cur_q == "Live", &mut go_to);
-                    nav(ui, icon::COMPASS, "Gaming", Page::YouTube(super::YtPage::Search("Gaming".into())), cur_q == "Gaming", &mut go_to);
-                    nav(ui, icon::SPARKLES, "News", Page::YouTube(super::YtPage::Search("News".into())), cur_q == "News", &mut go_to);
+                    yt_nav(ui, "bytes://yt-icons/music.png", include_bytes!("../../assets/yt-icons/music.png"), "Music", Page::YouTube(super::YtPage::Search("Music".into())), cur_q == "Music", &mut go_to);
+                    yt_nav(ui, "bytes://yt-icons/movies.png", include_bytes!("../../assets/yt-icons/movies.png"), "Movies & TV", Page::YouTube(super::YtPage::Search("Movies & TV".into())), cur_q == "Movies & TV", &mut go_to);
+                    yt_nav(ui, "bytes://yt-icons/live.png", include_bytes!("../../assets/yt-icons/live.png"), "Live", Page::YouTube(super::YtPage::Search("Live".into())), cur_q == "Live", &mut go_to);
+                    yt_nav(ui, "bytes://yt-icons/explore.png", include_bytes!("../../assets/yt-icons/explore.png"), "Gaming", Page::YouTube(super::YtPage::Search("Gaming".into())), cur_q == "Gaming", &mut go_to);
+                    yt_nav(ui, "bytes://yt-icons/explore.png", include_bytes!("../../assets/yt-icons/explore.png"), "News", Page::YouTube(super::YtPage::Search("News".into())), cur_q == "News", &mut go_to);
                     return;
                 }
                 // ---- Subscriptions section (clickable header + live subscribed channels)
@@ -782,7 +822,12 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                         go_to = Some(Page::YouTube(super::YtPage::Subscriptions));
                     }
                 } else {
-                    nav(ui, icon::LIST_CHECKS, "Subscriptions", Page::YouTube(super::YtPage::Subscriptions), p == Page::YouTube(super::YtPage::Subscriptions), &mut go_to);
+                    let on_subs = p == Page::YouTube(super::YtPage::Subscriptions);
+                    if on_subs {
+                        yt_nav(ui, "bytes://yt-icons/subscriptions_filled.png", include_bytes!("../../assets/yt-icons/subscriptions_filled.png"), "Subscriptions", Page::YouTube(super::YtPage::Subscriptions), true, &mut go_to);
+                    } else {
+                        yt_nav(ui, "bytes://yt-icons/subscriptions.png", include_bytes!("../../assets/yt-icons/subscriptions.png"), "Subscriptions", Page::YouTube(super::YtPage::Subscriptions), false, &mut go_to);
+                    }
                 }
 
                 if app.logged_in && a > 0.0 {
@@ -847,10 +892,18 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                         theme::with_alpha(theme::text(), a),
                     );
                 }
-                nav(ui, icon::HISTORY, "History", Page::YouTube(super::YtPage::History), p == Page::YouTube(super::YtPage::History), &mut go_to);
-                nav(ui, icon::LIBRARY, "Playlists", Page::YouTube(super::YtPage::Playlists), p == Page::YouTube(super::YtPage::Playlists), &mut go_to);
-                nav(ui, icon::LIST_CHECKS, "Watch later", Page::YouTube(super::YtPage::WatchLater), p == Page::YouTube(super::YtPage::WatchLater), &mut go_to);
-                nav(ui, icon::HEART, "Liked videos", Page::YouTube(super::YtPage::LikedVideos), p == Page::YouTube(super::YtPage::LikedVideos), &mut go_to);
+                yt_nav(ui, "bytes://yt-icons/history.png", include_bytes!("../../assets/yt-icons/history.png"), "History", Page::YouTube(super::YtPage::History), p == Page::YouTube(super::YtPage::History), &mut go_to);
+                yt_nav(ui, "bytes://yt-icons/playlist.png", include_bytes!("../../assets/yt-icons/playlist.png"), "Playlists", Page::YouTube(super::YtPage::Playlists), p == Page::YouTube(super::YtPage::Playlists), &mut go_to);
+                yt_nav(ui, "bytes://yt-icons/watch_later.png", include_bytes!("../../assets/yt-icons/watch_later.png"), "Watch later", Page::YouTube(super::YtPage::WatchLater), p == Page::YouTube(super::YtPage::WatchLater), &mut go_to);
+                let on_liked = p == Page::YouTube(super::YtPage::LikedVideos);
+                if on_liked {
+                    yt_nav(ui, "bytes://yt-icons/thumb_up_filled.png", include_bytes!("../../assets/yt-icons/thumb_up_filled.png"), "Liked videos", Page::YouTube(super::YtPage::LikedVideos), true, &mut go_to);
+                } else {
+                    yt_nav(ui, "bytes://yt-icons/thumb_up.png", include_bytes!("../../assets/yt-icons/thumb_up.png"), "Liked videos", Page::YouTube(super::YtPage::LikedVideos), false, &mut go_to);
+                }
+                let active_dl = app.yt.downloads.iter().filter(|d| !d.done).count();
+                let dl_lbl = if active_dl > 0 { format!("Downloads ({active_dl})") } else { "Downloads".into() };
+                yt_nav(ui, "bytes://yt-icons/download.png", include_bytes!("../../assets/yt-icons/download.png"), &dl_lbl, Page::YouTube(super::YtPage::Downloads), p == Page::YouTube(super::YtPage::Downloads), &mut go_to);
             });
             return;
         }
@@ -1033,7 +1086,19 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let mut restart = false;
     let mut toggle_music_mode = false;
     ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-        nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open, &mut go_to);
+        if !app.music_mode {
+            yt_nav(
+                ui,
+                "bytes://yt-icons/settings.png",
+                include_bytes!("../../assets/yt-icons/settings.png"),
+                crate::tr!("settings-title"),
+                Page::YouTube(super::YtPage::Settings),
+                p == Page::YouTube(super::YtPage::Settings),
+                &mut go_to,
+            );
+        } else {
+            nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open, &mut go_to);
+        }
         // One-click reversible switch between YouTube (default) and YouTube Music.
         {
             let (glyph, label) = if app.music_mode { (icon::PLAY, "Switch to YouTube") } else { (icon::MUSIC, "Switch to Music") };
@@ -1095,6 +1160,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         }
     }
     if let Some(page) = go_to {
+        app.yt.watch_drawer_open = false;
         app.actions.push(Action::Go(page));
     }
 }
@@ -1358,6 +1424,37 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         if show_logo && !cfg!(target_os = "macos") {
             brand(app, ui);
         }
+        // On YouTube Watch page, the sidebar is a slide-over drawer so the player & Up Next keep
+        // full width; show the hamburger menu + YouTube logo right in the top bar.
+        if !app.music_mode && matches!(app.page, Page::YouTube(super::YtPage::Watch(_))) {
+            let (hr, hresp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+            let hh = theme::anim_bool(ui.ctx(), hresp.id.with("h"), hresp.hovered(), 0.14);
+            ui.painter().circle_filled(hr.center(), 18.0, theme::glass(0.08 * hh));
+            let col = if hresp.hovered() { Color32::WHITE } else { Color32::from_gray(225) };
+            for dy in [-5.5, 0.0, 5.5] {
+                let y = hr.center().y + dy;
+                ui.painter().line_segment([pos2(hr.center().x - 8.0, y), pos2(hr.center().x + 8.0, y)], egui::Stroke::new(1.8, col));
+            }
+            if hresp.on_hover_text("Menu").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                app.yt.watch_drawer_open = !app.yt.watch_drawer_open;
+            }
+            ui.add_space(4.0);
+            let (lr, lresp) = ui.allocate_exact_size(vec2(106.0, 32.0), Sense::click());
+            let badge = Rect::from_center_size(pos2(lr.left() + 15.0, lr.center().y), vec2(26.0, 18.0));
+            ui.painter().rect_filled(badge, egui::CornerRadius::same(5), Color32::from_rgb(255, 0, 51));
+            let c = badge.center();
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![pos2(c.x - 3.5, c.y - 4.5), pos2(c.x - 3.5, c.y + 4.5), pos2(c.x + 5.0, c.y)],
+                Color32::WHITE,
+                egui::Stroke::NONE,
+            ));
+            ui.painter().text(pos2(badge.right() + 6.0, lr.center().y), Align2::LEFT_CENTER, "YouTube", theme::bold(17.5), Color32::WHITE);
+            if lresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                app.yt.watch_drawer_open = false;
+                app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home)));
+            }
+            ui.add_space(8.0);
+        }
         #[cfg(target_os = "macos")]
         ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
         let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
@@ -1572,8 +1669,125 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             if !in_notch {
                 let yt_incognito = !app.music_mode && app.yt.incognito;
                 if !yt_incognito {
-                    let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
-                    account_button(app, ui, r, resp, 18.0);
+                    if !app.music_mode {
+                        let acct_resp = ui
+                            .scope(|ui| {
+                                let v = ui.visuals_mut();
+                                v.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
+                                v.widgets.inactive.bg_stroke = egui::Stroke::NONE;
+                                v.widgets.hovered.weak_bg_fill = Color32::TRANSPARENT;
+                                v.widgets.hovered.bg_stroke = egui::Stroke::NONE;
+                                v.widgets.active.weak_bg_fill = Color32::TRANSPARENT;
+                                v.widgets.open.weak_bg_fill = Color32::TRANSPARENT;
+                                ui.spacing_mut().button_padding = vec2(10.0, 10.0);
+                                ui.menu_button("   ", |ui| {
+                                    ui.set_min_width(288.0);
+                                    ui.set_max_width(288.0);
+                                    ui.add_space(4.0);
+                                    // Header: circular avatar + account name + "View your channel"
+                                    ui.horizontal_top(|ui| {
+                                        ui.add_space(6.0);
+                                        let (ar, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
+                                        let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('Y').to_ascii_uppercase();
+                                        ui.painter().circle_filled(ar.center(), 20.0, Color32::from_rgb(200, 72, 30));
+                                        if let Some(avatar) = &app.account_avatar {
+                                            widgets::paint_remote(ui, avatar, ar, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                                        } else {
+                                            ui.painter().text(ar.center(), Align2::CENTER_CENTER, initial, theme::bold(17.0), Color32::WHITE);
+                                        }
+                                        ui.add_space(10.0);
+                                        ui.vertical(|ui| {
+                                            let name = app.account_name.as_deref().filter(|s| !s.is_empty()).unwrap_or("YouTube Account");
+                                            ui.label(egui::RichText::new(name).size(14.5).strong().color(Color32::WHITE));
+                                            ui.add_space(2.0);
+                                            if ui
+                                                .add(egui::Label::new(egui::RichText::new("View your channel").size(12.8).color(Color32::from_rgb(62, 166, 255))).sense(Sense::click()))
+                                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                                .clicked()
+                                            {
+                                                app.yt.settings_tab = super::yt_settings::YtSettingsTab::Account;
+                                                app.actions.push(Action::Go(Page::YouTube(super::YtPage::Settings)));
+                                                ui.close();
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(6.0);
+                                    ui.separator();
+
+                                    let menu_row = |ui: &mut Ui, glyph: char, label: &str| -> bool {
+                                        let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 36.0), Sense::click());
+                                        if resp.hovered() {
+                                            ui.painter().rect_filled(r, egui::CornerRadius::same(8), Color32::from_white_alpha(18));
+                                        }
+                                        icon_at(ui, pos2(r.left() + 18.0, r.center().y), glyph, 16.0, Color32::from_gray(225));
+                                        ui.painter().text(pos2(r.left() + 42.0, r.center().y), Align2::LEFT_CENTER, label, theme::regular(13.5), Color32::from_gray(242));
+                                        resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                    };
+
+                                    if menu_row(ui, icon::USER, "Google Account") {
+                                        ui.ctx().open_url(egui::OpenUrl::new_tab("https://myaccount.google.com/"));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, icon::USERS, "Switch account") {
+                                        app.settings_tab = super::pages::SettingsTab::Account;
+                                        app.settings_page = true;
+                                        app.actions.push(Action::Go(Page::Settings));
+                                        ui.close();
+                                    }
+                                    if app.logged_in {
+                                        if menu_row(ui, icon::LOG_OUT, "Sign out") {
+                                            app.backend.request(crate::backend::Req::Logout);
+                                            ui.close();
+                                        }
+                                    } else if menu_row(ui, icon::CIRCLE_USER, "Sign in with Google") {
+                                        app.start_sign_in(ui.ctx());
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    if menu_row(ui, icon::PLAY, "YouTube Studio") {
+                                        ui.ctx().open_url(egui::OpenUrl::new_tab("https://studio.youtube.com/"));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, icon::SPARKLES, "Purchases and memberships") {
+                                        ui.ctx().open_url(egui::OpenUrl::new_tab("https://www.youtube.com/paid_memberships"));
+                                        ui.close();
+                                    }
+                                    ui.separator();
+                                    let inc_lbl = if app.yt.incognito { "Turn off Incognito" } else { "Turn on Incognito" };
+                                    if menu_row(ui, icon::USER, inc_lbl) {
+                                        app.yt.incognito = !app.yt.incognito;
+                                        app.backend.set_yt_incognito(app.yt.incognito);
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, icon::SETTINGS, "Settings") {
+                                        app.actions.push(Action::Go(Page::YouTube(super::YtPage::Settings)));
+                                        ui.close();
+                                    }
+                                    if menu_row(ui, icon::LIST_CHECKS, "Keyboard shortcuts") {
+                                        app.yt.shortcuts_open = true;
+                                        ui.close();
+                                    }
+                                })
+                            })
+                            .inner;
+                        let ar = Rect::from_center_size(acct_resp.response.rect.center(), Vec2::splat(36.0));
+                        let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('?').to_ascii_uppercase();
+                        if app.logged_in {
+                            ui.painter().circle_filled(ar.center(), 18.0, theme::lerp_color(app.accent_color(), Color32::BLACK, 0.35));
+                            if let Some(avatar) = &app.account_avatar {
+                                widgets::paint_remote(ui, avatar, ar, 18.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                            } else {
+                                ui.painter().text(ar.center(), Align2::CENTER_CENTER, initial, theme::bold(16.0), Color32::WHITE);
+                            }
+                        } else {
+                            ui.painter().circle_filled(ar.center(), 18.0, theme::glass(0.12));
+                            icon_at(ui, ar.center(), icon::USER, 18.0, theme::text_dim());
+                        }
+                        acct_resp.response.on_hover_text("Account");
+                    } else {
+                        let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+                        account_button(app, ui, r, resp, 18.0);
+                    }
                 }
                 // YouTube Notifications Bell button (hidden in Incognito) + Incognito toggle
                 if !app.music_mode && app.logged_in {
@@ -1630,23 +1844,29 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                                     });
                                     ui.add_space(48.0);
                                 } else if app.yt.notifications.is_empty() {
-                                    ui.add_space(44.0);
+                                    ui.add_space(64.0);
                                     ui.vertical_centered(|ui| {
-                                        let (br, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-                                        paint_bell_icon(ui.painter(), br.center(), Color32::from_gray(120), false);
-                                        ui.add_space(10.0);
-                                        ui.label(egui::RichText::new("Your notifications live here").size(15.5).strong().color(Color32::from_gray(230)));
-                                        ui.add_space(4.0);
-                                        ui.add(
-                                            egui::Label::new(
-                                                egui::RichText::new("Subscribe to your favorite channels to get notified about their latest videos.")
-                                                    .size(13.0)
-                                                    .color(Color32::from_gray(155)),
-                                            )
-                                            .wrap(),
-                                        );
+                                        let (br, _) = ui.allocate_exact_size(vec2(84.0, 84.0), Sense::hover());
+                                        egui::Image::from_bytes("bytes://yt-icons/bell.png", include_bytes!("../../assets/yt-icons/bell.png"))
+                                            .tint(Color32::from_gray(115))
+                                            .paint_at(ui, br);
+                                        ui.add_space(16.0);
+                                        ui.label(egui::RichText::new("Your notifications live here").size(16.5).strong().color(Color32::from_gray(235)));
+                                        ui.add_space(6.0);
+                                        ui.allocate_ui(vec2(310.0, 44.0), |ui| {
+                                            ui.vertical_centered(|ui| {
+                                                ui.add(
+                                                    egui::Label::new(
+                                                        egui::RichText::new("Subscribe to your favorite channels to get notified about their latest videos.")
+                                                            .size(13.5)
+                                                            .color(Color32::from_gray(165)),
+                                                    )
+                                                    .wrap(),
+                                                );
+                                            });
+                                        });
                                     });
-                                    ui.add_space(44.0);
+                                    ui.add_space(64.0);
                                 } else {
                                     egui::ScrollArea::vertical().id_salt("yt-notif-scroll").max_height(500.0).show(ui, |ui| {
                                         let items = app.yt.notifications.clone();
@@ -1803,6 +2023,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
 }
 
 /// Draw YouTube's crisp monochrome outline notification bell icon (no color emoji).
+#[allow(dead_code)]
 fn paint_bell_icon(painter: &egui::Painter, c: Pos2, color: Color32, has_unread: bool) {
     let stroke = egui::Stroke::new(1.6, color);
     let mut pts = Vec::with_capacity(14);

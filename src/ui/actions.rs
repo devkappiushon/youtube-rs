@@ -685,7 +685,9 @@ impl App {
             if self.mini.target() {
                 self.mini.request(false);
             }
-            if !self.settings_open || self.np_open {
+            if !self.music_mode {
+                self.go(Page::YouTube(super::YtPage::Settings));
+            } else if !self.settings_open || self.np_open {
                 self.go(Page::Settings);
             }
             return;

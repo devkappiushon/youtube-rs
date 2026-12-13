@@ -293,6 +293,29 @@ impl Drop for Inner {
     }
 }
 
+/// Platform-safe default hardware decoding mode for embedded `libmpv`.
+/// Overridable via `YOUTUBE_RS_HWDEC` (e.g. `no`, `auto-copy`, `vaapi-copy`, `d3d11va-copy`, `videotoolbox-copy`).
+fn default_hwdec() -> String {
+    if let Ok(v) = std::env::var("YOUTUBE_RS_HWDEC") {
+        let trimmed = v.trim();
+        if !trimmed.is_empty() {
+            return trimmed.to_owned();
+        }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        "videotoolbox-copy".to_owned()
+    }
+    #[cfg(target_os = "windows")]
+    {
+        "d3d11va-copy".to_owned()
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        "no".to_owned()
+    }
+}
+
 /// Thread-safe handle to the embedded `libmpv` video/audio player.
 #[derive(Clone)]
 pub struct VideoPlayer {
@@ -313,11 +336,16 @@ impl VideoPlayer {
             check(unsafe { mpv_set_option_string(handle, ck.as_ptr(), cv.as_ptr()) })
         };
 
+        let hwdec = default_hwdec();
         let init = (|| -> anyhow::Result<()> {
             set_opt("vo", "libmpv")?;
-            // Use multi-threaded software decoding (`dav1d`/FFmpeg) to completely avoid
-            // Intel VA-API hardware-decoder black-speck corruption on AV1/VP9 streams.
-            set_opt("hwdec", "no")?;
+            // Platform-safe hardware decode (macOS VideoToolbox / Windows D3D11VA copy-back;
+            // Linux defaults to multi-threaded software decode to avoid Intel VA-API AV1/VP9
+            // corruption, overridable via `YOUTUBE_RS_HWDEC=auto-copy`).
+            set_opt("hwdec", &hwdec)?;
+            if hwdec != "no" {
+                set_opt("hwdec-codecs", "all")?;
+            }
             set_opt("vd-lavc-threads", "0")?;
             set_opt("opengl-pbo", "no")?;
             set_opt("keep-open", "yes")?;

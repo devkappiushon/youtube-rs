@@ -720,6 +720,14 @@ pub enum Resp {
     YtPlaylistCreated { playlist_id: String, title: String, video_id: String },
     YtNotifications(Vec<yt::NotificationItem>),
     YtLiveChat(yt::LiveChatPage),
+    YtDownloadProgress {
+        video_id: String,
+        title: String,
+        downloaded: u64,
+        total: Option<u64>,
+        done: bool,
+        path: Option<String>,
+    },
     YtDownloaded { path: String },
 }
 
@@ -2256,6 +2264,7 @@ impl Backend {
                 Req::YtLiveChat(tok) => Resp::YtLiveChat(yt::live_chat(api, &tok, me).await?),
                 Req::YtLiveChatReplay { continuation, offset_ms } => Resp::YtLiveChat(yt::live_chat_replay(api, &continuation, offset_ms, me).await?),
                 Req::YtDownload { video_id, title } => {
+                    use std::io::Write;
                     let dir = directories::UserDirs::new()
                         .and_then(|u| u.video_dir().map(std::path::Path::to_path_buf))
                         .unwrap_or_else(|| self.data_dir.join("videos"))
@@ -2269,13 +2278,58 @@ impl Backend {
                     let safe = safe.trim();
                     let name = if safe.is_empty() { video_id.as_str() } else { safe };
                     let out_path = dir.join(format!("{name}.mp4"));
+                    let _ = self.tx.send(Resp::YtDownloadProgress {
+                        video_id: video_id.clone(),
+                        title: title.clone(),
+                        downloaded: 0,
+                        total: None,
+                        done: false,
+                        path: None,
+                    });
+                    (self.wake)();
                     let visitor = api.visitor_data(false).await.unwrap_or_default();
                     let plan = innertube::playback_plan(&self.http(), &video_id, &visitor).await?;
                     let vid = plan.pick_quality_index(1080);
                     let url = plan.videos.get(vid).map(|v| v.url.clone()).ok_or_else(|| anyhow::anyhow!("no downloadable video format"))?;
-                    let bytes = self.http().get(&url).header("User-Agent", innertube::UA).timeout(std::time::Duration::from_secs(120)).send().await?.error_for_status()?.bytes().await?;
-                    std::fs::write(&out_path, &bytes)?;
-                    Resp::YtDownloaded { path: out_path.display().to_string() }
+                    let mut resp = self
+                        .http()
+                        .get(&url)
+                        .header("User-Agent", innertube::UA)
+                        .timeout(std::time::Duration::from_secs(600))
+                        .send()
+                        .await?
+                        .error_for_status()?;
+                    let total = resp.content_length();
+                    let mut file = std::fs::File::create(&out_path)?;
+                    let mut downloaded: u64 = 0;
+                    let mut last_sent: u64 = 0;
+                    while let Some(chunk) = resp.chunk().await? {
+                        file.write_all(&chunk)?;
+                        downloaded += chunk.len() as u64;
+                        if downloaded.saturating_sub(last_sent) >= 131_072 {
+                            last_sent = downloaded;
+                            let _ = self.tx.send(Resp::YtDownloadProgress {
+                                video_id: video_id.clone(),
+                                title: title.clone(),
+                                downloaded,
+                                total,
+                                done: false,
+                                path: None,
+                            });
+                            (self.wake)();
+                        }
+                    }
+                    file.flush()?;
+                    let path_str = out_path.display().to_string();
+                    let _ = self.tx.send(Resp::YtDownloadProgress {
+                        video_id: video_id.clone(),
+                        title: title.clone(),
+                        downloaded,
+                        total: total.or(Some(downloaded)),
+                        done: true,
+                        path: Some(path_str.clone()),
+                    });
+                    Resp::YtDownloaded { path: path_str }
                 }
                 Req::YtWatch(video_id) => Resp::YtWatch(Box::new(yt::watch(api, &video_id, yt_me).await?)),
                 Req::YtComments { video_id, continuation, append } => {
@@ -2294,7 +2348,39 @@ impl Backend {
                 }
                 Req::YtPlaybackPlan(video_id) => {
                     let visitor = api.visitor_data(false).await.unwrap_or_default();
-                    let plan = innertube::playback_plan(&self.http(), &video_id, &visitor).await?;
+                    let plan = match innertube::playback_plan(&self.http(), &video_id, &visitor).await {
+                        Ok(p) => p,
+                        Err(first_err) => {
+                            let web_attempt = if me {
+                                log::warn!("anonymous playback_plan failed for {video_id} ({first_err:#}); trying authenticated WEB player");
+                                match api
+                                    .call_web(
+                                        "player",
+                                        serde_json::json!({
+                                            "videoId": video_id,
+                                            "contentCheckOk": true,
+                                            "racyCheckOk": true,
+                                        }),
+                                        true,
+                                    )
+                                    .await
+                                {
+                                    Ok(web_resp) => innertube::extract_playback_plan(&web_resp, &video_id),
+                                    Err(e) => Err(e),
+                                }
+                            } else {
+                                Err(first_err)
+                            };
+                            match web_attempt {
+                                Ok(p) => p,
+                                Err(web_err) => {
+                                    log::warn!("InnerTube playback_plan failed for {video_id} ({web_err:#}); falling back to yt-dlp");
+                                    let cookie = api.account().map(|s| s.cookie.clone()).unwrap_or_default();
+                                    crate::ytdlp::playback_plan(&self.http(), &self.data_dir, &cookie, &video_id).await?
+                                }
+                            }
+                        }
+                    };
                     Resp::YtPlaybackPlan(Box::new(plan))
                 }
                 Req::YtHoverPlan(video_id) => {

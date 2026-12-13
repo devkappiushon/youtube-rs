@@ -54,6 +54,7 @@ mod vector;
 mod wheel;
 mod widgets;
 mod youtube;
+mod yt_settings;
 pub use youtube::{YoutubeState, YtPage};
 
 use std::collections::{HashMap, HashSet};
@@ -1776,7 +1777,7 @@ impl App {
     /// The search box holds the query of the search page you're on, and is empty elsewhere.
     fn reset_search(&mut self) {
         self.search_text = match &self.page {
-            Page::Search(q) => q.clone(),
+            Page::Search(q) | Page::YouTube(YtPage::Search(q)) => q.clone(),
             _ => String::new(),
         };
         self.suggestions = Default::default();
@@ -2553,6 +2554,7 @@ impl eframe::App for App {
         self.yt.finish_hover_frame(&ctx, &self.backend);
         youtube::show_save_dialog(&ctx, &mut self.yt, &self.backend);
         youtube::show_shortcuts_modal(&ctx, &mut self.yt);
+        youtube::show_share_modal(&ctx, &mut self.yt);
         youtube::show_rich_toast(&ctx, &mut self.yt);
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         crate::shader::set_glass_on(self.glass_on);
@@ -2773,28 +2775,38 @@ impl eframe::App for App {
                     .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
-            // As wide as it's drawn: the rail's width once collapsed.
+            // On YouTube Watch page, hide the permanent left panel so the video player and
+            // Up Next column stay full-width; the sidebar opens as an overlay drawer instead.
+            let watch_overlay_sidebar = !self.music_mode && matches!(self.page, Page::YouTube(YtPage::Watch(_)));
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
-            let side = egui::Panel::left("nav").resizable(false)
-                .exact_size(side_w)
-                .frame(side_frame)
-                .show_separator_line(false)
-                .show(ui, |ui| {
-                    if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
-                        // The cover's blur showing through the top of the sidebar, fading out.
-                        let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
-                        let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
-                        let b = &look.background;
-                        bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
-                        shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
-                    }
-                    shell::sidebar(self, ui)
-                });
-            // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
-                shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
+            let side_w = if watch_overlay_sidebar {
+                0.0
+            } else {
+                full_side - (full_side - shell::rail_w(self)) * collapse
+            };
+            if !watch_overlay_sidebar {
+                let side = egui::Panel::left("nav").resizable(false)
+                    .exact_size(side_w)
+                    .frame(side_frame)
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
+                            // The cover's blur showing through the top of the sidebar, fading out.
+                            let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
+                            let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
+                            let b = &look.background;
+                            bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
+                            shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
+                        }
+                        shell::sidebar(self, ui)
+                    });
+                // Once it's all the way open, and Now Playing isn't over it: its edge drags.
+                if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+                    shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
+                } else {
+                    shell::sidebar_resize_settle(self, &ctx);
+                }
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
             }
@@ -2889,6 +2901,44 @@ impl eframe::App for App {
         // opening over it closes it.
         if self.np_open {
             self.settings_open = false;
+        }
+        // Watch-page overlay sidebar drawer (overshadows video player while keeping Up Next consistent)
+        if !self.fullscreen
+            && !self.music_mode
+            && matches!(self.page, Page::YouTube(YtPage::Watch(_)))
+            && self.yt.watch_drawer_open
+        {
+            let drawer_w = 240.0_f32.min(screen.width() * 0.7);
+            egui::Area::new(egui::Id::unique("yt-watch-drawer-scrim"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(&ctx, |ui| {
+                    let scrim = ui.allocate_rect(screen, egui::Sense::click());
+                    ui.painter().rect_filled(screen, 0.0, Color32::from_black_alpha(135));
+                    if scrim.clicked() {
+                        self.yt.watch_drawer_open = false;
+                    }
+                });
+            egui::Area::new(egui::Id::unique("yt-watch-drawer"))
+                .order(egui::Order::Foreground)
+                .fixed_pos(screen.min)
+                .show(&ctx, |ui| {
+                    let prev_collapsed = self.sidebar_collapsed;
+                    self.sidebar_collapsed = false;
+                    egui::Frame::NONE
+                        .fill(Color32::from_rgb(15, 15, 16))
+                        .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(20)))
+                        .inner_margin(egui::Margin::symmetric(14, 14))
+                        .show(ui, |ui| {
+                            ui.set_min_size(egui::vec2(drawer_w - 28.0, screen.height() - 28.0));
+                            ui.set_max_size(egui::vec2(drawer_w - 28.0, screen.height() - 28.0));
+                            shell::sidebar(self, ui);
+                        });
+                    self.sidebar_collapsed = prev_collapsed;
+                });
+            if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                self.yt.watch_drawer_open = false;
+            }
         }
         let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));

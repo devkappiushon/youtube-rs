@@ -140,6 +140,7 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
+    install_panic_hook();
     settle_window_system();
     trim_heap_periodically();
     update::clean_portable();
@@ -152,8 +153,8 @@ fn main() -> eframe::Result {
     let background = std::env::var_os("YTM_BACKGROUND").is_some();
     ui::init_titlebar(&data_dir());
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("YT Music")
-        .with_app_id("ytm-rs")
+        .with_title("YouTube")
+        .with_app_id("youtube-rs")
         .with_inner_size(DEFAULT_SIZE)
         .with_min_inner_size(MIN_SIZE)
         // Windows, and Linux where the desktop draws none: the app draws its own title
@@ -206,7 +207,7 @@ fn main() -> eframe::Result {
     // `swap_buffers` an hour in) isn't one at start-up and shouldn't switch renderers.
     let started = std::cell::Cell::new(false);
     let run = eframe::run_native(
-        "ytm-rs",
+        "youtube-rs",
         options,
         Box::new(|cc| {
             started.set(true);
@@ -626,14 +627,59 @@ fn settle_window_system() {
     let _ = WAYLAND.set((wayland, wayland && !x11));
 }
 
+/// Write panic diagnostics to `<data_dir>/crash.log` so beta/production users can share
+/// actionable crash reports across Windows, macOS, and Linux.
+fn install_panic_hook() {
+    let prev = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let thread = std::thread::current();
+        let thread_name = thread.name().unwrap_or("<unnamed>");
+        let loc = info
+            .location()
+            .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+            .unwrap_or_else(|| "<unknown>".into());
+        let payload = info
+            .payload()
+            .downcast_ref::<&str>()
+            .copied()
+            .or_else(|| info.payload().downcast_ref::<String>().map(String::as_str))
+            .unwrap_or("<non-string panic>");
+        let bt = std::backtrace::Backtrace::capture();
+        let report = format!(
+            "=== youtube-rs {} crash ({}/{}) ===\nthread: {}\nlocation: {}\nmessage: {}\nbacktrace:\n{}\n\n",
+            env!("CARGO_PKG_VERSION"),
+            std::env::consts::OS,
+            std::env::consts::ARCH,
+            thread_name,
+            loc,
+            payload,
+            bt,
+        );
+        log::error!("{report}");
+        let dir = data_dir();
+        let _ = std::fs::create_dir_all(&dir);
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("crash.log")) {
+            use std::io::Write;
+            let _ = f.write_all(report.as_bytes());
+        }
+        prev(info);
+    }));
+}
+
 pub fn data_dir() -> std::path::PathBuf {
-    if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
+    if let Some(d) = std::env::var_os("YOUTUBE_RS_DATA_DIR").or_else(|| std::env::var_os("YTM_DATA_DIR")) {
         return d.into();
     }
     if let Some(dir) = update::portable_dir() {
         return dir.join("data");
     }
-    directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
+    // Preserve existing sign-ins/settings from earlier ytm-rs installs if present;
+    // fresh installs use the `youtube-rs` data directory.
+    let legacy = directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf();
+    if legacy.exists() {
+        return legacy;
+    }
+    directories::ProjectDirs::from("", "", "youtube-rs").expect("no home directory").data_dir().to_path_buf()
 }
 
 #[cfg(test)]
