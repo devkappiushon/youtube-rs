@@ -435,7 +435,10 @@ impl VideoPlayer {
             set_opt("hr-seek-framedrop", "no")?;
             set_opt("cache-pause", "yes")?;
             set_opt("cache-pause-initial", "yes")?;
-            set_opt("cache-pause-wait", "0.5")?;
+            set_opt("cache-pause-wait", if preview { "0.2" } else { "1.0" })?;
+            set_opt("initial-audio-sync", "yes")?;
+            set_opt("audio-wait-open", if preview { "0" } else { "0.5" })?;
+            set_opt("audio-exclusive", "no")?;
             set_opt("stream-lavf-o", "reconnect=1,reconnect_streamed=1,reconnect_delay_max=2")?;
             set_opt("network-timeout", "15")?;
             check(unsafe { mpv_initialize(handle) })

@@ -1149,9 +1149,12 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         app.music_mode = !app.music_mode;
         app.window_title = if app.music_mode { "YT Music" } else { "YouTube" }.to_owned();
         if app.music_mode {
+            app.yt.stop_hover();
+            app.yt.hover_player = None;
             if let Some(p) = &app.yt.player {
                 p.stop();
             }
+            app.yt.status = crate::player::PlayerStatus::default();
             app.actions.push(Action::Go(Page::Home));
         } else {
             app.audio.send(crate::audio::AudioCmd::Pause);

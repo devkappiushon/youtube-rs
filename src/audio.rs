@@ -1349,6 +1349,13 @@ impl Output {
         };
         let id = device_id(&device);
         let on_error = move |e: rodio::cpal::StreamError| {
+            // A transient buffer underrun/overrun (common on Linux pipewire-alsa) recovers
+            // automatically in the next period; tearing down and reopening the whole ALSA device
+            // on every underrun causes a severe music-silence-music-silence stutter loop.
+            if matches!(e, rodio::cpal::StreamError::BufferUnderrun) {
+                log::debug!("audio: transient buffer underrun (continuing without reopen)");
+                return;
+            }
             log::warn!("audio: output device error: {e}");
             report();
         };
@@ -1371,7 +1378,11 @@ impl Output {
         }
         let opened = match stereo_sink {
             Some(s) => Ok(s),
-            None => DeviceSinkBuilder::from_device(device).and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback()),
+            None => DeviceSinkBuilder::from_device(device).and_then(|b| {
+                #[cfg(target_os = "linux")]
+                let b = b.with_buffer_size(rodio::cpal::BufferSize::Fixed(4096));
+                b.with_error_callback(on_error).open_sink_or_fallback()
+            }),
         };
         let sink = match opened {
             Ok(s) => s,
