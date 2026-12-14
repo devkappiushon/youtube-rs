@@ -1271,7 +1271,7 @@ impl App {
             forgets_pending: 0,
             suggest_due: None,
             home: None,
-            home_loading: true,
+            home_loading: false,
             explore: None,
             mood: None,
             search: None,
