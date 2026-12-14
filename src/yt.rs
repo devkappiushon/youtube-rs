@@ -1523,32 +1523,56 @@ fn comment_token_of(cir: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Recursively scan a comment attachment JSON subtree for a GIF or image URL,
-/// skipping tiny custom emojis (<= 32px) so only actual media attachments match.
-fn scan_media_url(v: &Value) -> Option<String> {
+/// Recursively collect candidate `(width, url)` media attachment URLs,
+/// strictly excluding author avatars and tiny custom emojis (<= 48px), then pick the highest-res URL.
+fn collect_media_urls(v: &Value, out: &mut Vec<(u64, String)>) {
     match v {
-        Value::Array(arr) => arr.iter().rev().find_map(scan_media_url),
+        Value::Array(arr) => {
+            for item in arr {
+                collect_media_urls(item, out);
+            }
+        }
         Value::Object(map) => {
             if let Some(url) = map.get("url").and_then(Value::as_str)
                 && (url.starts_with("http://") || url.starts_with("https://") || url.starts_with("//"))
             {
-                let w = map.get("width").and_then(Value::as_u64).unwrap_or(100);
-                let is_emoji = url.contains("/emoji/") || url.contains("youtube.com/s/gaming/emoji") || w <= 32;
-                if !is_emoji {
-                    return Some(if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() });
+                let w = map.get("width").and_then(Value::as_u64).unwrap_or(240);
+                let lower = url.to_ascii_lowercase();
+                let is_emoji = lower.contains("/emoji/")
+                    || lower.contains("youtube.com/s/gaming/emoji")
+                    || lower.contains("fonts.gstatic.com")
+                    || w <= 48;
+                let is_avatar = lower.contains("=s48-")
+                    || lower.contains("=s64-")
+                    || lower.contains("=s88-")
+                    || lower.contains("=s176-c-k-c0x00ffffff-no-rj");
+                if !is_emoji && !is_avatar {
+                    let abs = if url.starts_with("//") { format!("https:{url}") } else { url.to_owned() };
+                    out.push((w, abs));
                 }
             }
-            for key in ["gif", "image", "sources", "thumbnails", "backstageImageRenderer", "imageAttachment", "gifAttachment", "commentAttachment", "attachment", "element", "type", "imageType"] {
-                if let Some(child) = map.get(key)
-                    && let Some(u) = scan_media_url(child)
-                {
-                    return Some(u);
+            for (k, child) in map {
+                let kl = k.to_ascii_lowercase();
+                // Never descend into author/avatar/channel metadata!
+                if kl.contains("avatar") || kl.contains("author") || kl.contains("channel") || kl.contains("badge") || kl.contains("emoji") {
+                    continue;
                 }
+                collect_media_urls(child, out);
             }
-            map.values().find_map(scan_media_url)
         }
-        _ => None,
+        _ => {}
     }
+}
+
+fn scan_media_url(v: &Value) -> Option<String> {
+    if v.is_null() {
+        return None;
+    }
+    let mut urls = Vec::new();
+    collect_media_urls(v, &mut urls);
+    urls.into_iter()
+        .max_by_key(|(w, _)| *w)
+        .map(|(_, u)| u)
 }
 
 fn extract_comment_attachment(vm: &Value, e: &Value, muts: &[Value]) -> Option<String> {
@@ -1560,13 +1584,12 @@ fn extract_comment_attachment(vm: &Value, e: &Value, muts: &[Value]) -> Option<S
         &e["properties"]["attachment"],
         &vm["attachment"],
     ] {
-        if !candidate.is_null()
-            && let Some(url) = scan_media_url(candidate)
-        {
+        if let Some(url) = scan_media_url(candidate) {
             return Some(url);
         }
     }
-    for key_field in ["attachmentKey", "commentSurfaceKey", "sharedKey"] {
+    // Only inspect dedicated attachment entity keys (never `commentSurfaceKey` which holds author avatars).
+    for key_field in ["attachmentKey", "sharedKey"] {
         if let Some(k) = vm[key_field].as_str()
             && let Some(m) = muts.iter().find(|m| m["entityKey"] == k)
             && let Some(url) = scan_media_url(&m["payload"])

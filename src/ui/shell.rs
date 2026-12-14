@@ -2024,6 +2024,21 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                     }
                 }
             }
+            if !app.music_mode {
+                let live_users = crate::telemetry::online_users();
+                if live_users > 0 {
+                    ui.add_space(6.0);
+                    let lbl = format!("{live_users} online");
+                    let g = ui.painter().layout_no_wrap(lbl, egui::FontId::proportional(11.5), Color32::from_gray(220));
+                    let pill_w = g.size().x + 26.0;
+                    let (pr, presp) = ui.allocate_exact_size(vec2(pill_w, 28.0), Sense::hover());
+                    ui.painter().rect_filled(pr, egui::CornerRadius::same(14), Color32::from_white_alpha(14));
+                    ui.painter().rect_stroke(pr, egui::CornerRadius::same(14), egui::Stroke::new(1.0, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
+                    ui.painter().circle_filled(pos2(pr.left() + 11.0, pr.center().y), 3.5, Color32::from_rgb(52, 211, 153));
+                    ui.painter().galley(pos2(pr.left() + 19.0, pr.center().y - g.size().y * 0.5), g, Color32::from_gray(225));
+                    presp.on_hover_text("People currently using youtube-rs live");
+                }
+            }
             if app.loading {
                 ui.add_space(10.0);
                 widgets::loader(ui);

@@ -60,6 +60,13 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     if state.active_video_id.as_deref() != Some(current.video_id.as_str()) {
         state.open_watch(&current.video_id, backend);
     }
+    // Pre-cache the next 2 Shorts in the background so scrolling plays instantaneously (no 5-6s wait).
+    let prefetch_ids: Vec<String> = (1..=2)
+        .filter_map(|ahead| state.shorts.videos.get(state.shorts_idx + ahead).map(|v| v.video_id.clone()))
+        .collect();
+    for pid in prefetch_ids {
+        state.prefetch_short(&pid, backend);
+    }
     if state.status.eof
         && let Some(player) = &state.player
     {
@@ -81,14 +88,14 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     let is_slim = aspect <= 0.72;
 
     let avail_w = ui.available_width();
-    let avail_h = (ui.ctx().content_rect().height() - 108.0).clamp(440.0, 760.0);
+    let avail_h = (ui.ctx().content_rect().height() - 102.0).clamp(440.0, 780.0);
     let vid_h = avail_h;
     // Always reserve enough room on the right for the action column (70px),
-    // the far-right Up/Down navigation arrows (56px), and the Comments drawer when open
-    // so they never overlap or collide.
-    let comments_panel_w = 340.0_f32.min((avail_w * 0.36).max(260.0));
-    let right_gutter = 160.0 + if state.shorts_comments_open { comments_panel_w + 22.0 } else { 0.0 };
-    let max_vid_w = (avail_w - right_gutter - if is_slim && !state.shorts_comments_open { 220.0 } else { 20.0 }).max(240.0);
+    // the far-right Up/Down navigation arrows (56px), and any open side panel (Comments or Description).
+    let side_panel_open = state.shorts_comments_open || state.show_desc;
+    let comments_panel_w = 360.0_f32.min((avail_w * 0.36).max(270.0));
+    let right_gutter = 160.0 + if side_panel_open { comments_panel_w + 22.0 } else { 0.0 };
+    let max_vid_w = (avail_w - right_gutter - if is_slim && !side_panel_open { 220.0 } else { 20.0 }).max(240.0);
     let vid_w = (vid_h * aspect).clamp(240.0, max_vid_w);
 
     let full_rect = Rect::from_min_size(ui.cursor().min, vec2(avail_w, vid_h));
@@ -101,8 +108,11 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     let vid_rect = Rect::from_min_size(pos2(vid_x, full_rect.top()), vec2(vid_w, vid_h));
     let vid_resp = ui.interact(vid_rect, egui::Id::unique("yt-shorts-surface"), Sense::click());
 
-    // Draw video surface
+    // Draw video surface (paint crisp thumbnail behind video while first frame buffers for instant visual feedback)
     ui.painter().rect_filled(vid_rect, CornerRadius::same(14), Color32::BLACK);
+    if !current.thumbnail.is_empty() && (!state.status.active || state.status.video_w == 0 || state.status.buffering) {
+        paint_cover_image(ui, &current.thumbnail, vid_rect, 14.0);
+    }
     if let Some(player) = &state.player {
         player.paint(ui, vid_rect, use_opengl);
         if vid_resp.clicked() {
@@ -164,6 +174,9 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                 ui.set_min_width(225.0);
                 if ui.button("☰  Description").clicked() {
                     state.show_desc = !state.show_desc;
+                    if state.show_desc {
+                        state.shorts_comments_open = false;
+                    }
                     ui.close();
                 }
                 if ui.selectable_label(state.ambient_mode, "☼  Ambient mode").clicked() {
@@ -306,21 +319,21 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         let _ = player.seek_abs(target);
     }
 
-    // ---- Channel, Subscribe & Title details:
-    // Slim 9:16 → placed OUTSIDE to the bottom-left of the video;
-    // Wide / Square → overlaid cleanly at the bottom-left inside the video.
-    let details_rect = if is_slim && (vid_rect.left() - full_rect.left()) >= 210.0 {
+    // ---- Channel, Subscribe & Title details (matching real YouTube Shorts):
+    // When side panel is closed & room exists on the left -> cleanly outside bottom-left;
+    // When Comments/Description panel is open or window is narrow -> neatly overlaid inside bottom of video with smooth gradient.
+    let details_rect = if is_slim && !side_panel_open && (vid_rect.left() - full_rect.left()) >= 220.0 {
         Rect::from_min_max(
             pos2(full_rect.left() + 12.0, vid_rect.bottom() - 115.0),
             pos2(vid_rect.left() - 16.0, vid_rect.bottom() - 8.0),
         )
     } else {
-        let r = Rect::from_min_max(
-            pos2(vid_rect.left() + 14.0, vid_rect.bottom() - 110.0),
+        let grad_r = Rect::from_min_max(pos2(vid_rect.left(), vid_rect.bottom() - 135.0), vid_rect.right_bottom());
+        crate::ui::shell::smooth_vgradient(ui.painter(), grad_r, Color32::TRANSPARENT, Color32::from_black_alpha(205));
+        Rect::from_min_max(
+            pos2(vid_rect.left() + 14.0, vid_rect.bottom() - 106.0),
             pos2(vid_rect.right() - 14.0, vid_rect.bottom() - 14.0),
-        );
-        ui.painter().rect_filled(r, CornerRadius::same(8), Color32::from_black_alpha(120));
-        r.shrink(8.0)
+        )
     };
     let watch_info = state.watch.clone();
     let mut det_ui = ui.new_child(egui::UiBuilder::new().max_rect(details_rect));
@@ -408,6 +421,9 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         let cmt_resp = shorts_icon_btn(ui, "bytes://yt-icons/comment_filled.png", include_bytes!("../../../assets/yt-icons/comment_filled.png"), "Comments", state.shorts_comments_open);
         if cmt_resp.clicked() {
             state.shorts_comments_open = !state.shorts_comments_open;
+            if state.shorts_comments_open {
+                state.show_desc = false;
+            }
         }
         ui.add_space(8.0);
         // Save / Bookmark button
@@ -588,7 +604,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                                             if let Some(att_url) = &c.attachment_url {
                                                 ui.add_space(5.0);
                                                 let (att_r, att_resp) = ui.allocate_exact_size(vec2(180.0, 114.0), Sense::click());
-                                                paint_cover_image(ui, att_url, att_r, 8.0);
+                                                paint_comment_media(ui, att_url, att_r, 8.0);
                                                 if att_resp.on_hover_text("Open attachment").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                                     ui.ctx().open_url(egui::OpenUrl::new_tab(att_url.clone()));
                                                 }
@@ -643,16 +659,67 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
             });
     }
 
-    if state.show_desc
-        && let Some(w) = &watch_info
-        && !w.description.is_empty()
-    {
-        ui.add_space(10.0);
-        egui::Frame::group(ui.style()).show(ui, |ui| {
-            ui.strong("Description");
-            ui.add_space(4.0);
-            ui.label(&w.description);
-        });
+    // Floating Description side panel (occupies the same right-side slot as Comments so it never pushes the Short off-screen!)
+    if state.show_desc && !state.shorts_comments_open {
+        let panel_w = comments_panel_w;
+        let panel_h = (vid_h - 16.0).max(320.0);
+        let desired_x = vid_rect.right() + 84.0;
+        let max_x = (full_rect.right() - panel_w - 60.0).max(full_rect.left() + 8.0);
+        let panel_pos = pos2(desired_x.min(max_x), full_rect.top() + 8.0);
+        egui::Area::new(egui::Id::unique("yt-shorts-desc-panel"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(panel_pos)
+            .constrain(true)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::NONE
+                    .fill(Color32::from_rgb(20, 20, 22))
+                    .stroke(egui::Stroke::new(1.0, Color32::from_white_alpha(26)))
+                    .corner_radius(CornerRadius::same(14))
+                    .inner_margin(egui::Margin::same(14))
+                    .show(ui, |ui| {
+                        ui.set_min_size(vec2(panel_w - 28.0, panel_h - 28.0));
+                        ui.set_max_size(vec2(panel_w - 28.0, panel_h - 28.0));
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new("Description").size(15.5).strong().color(Color32::WHITE));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if ui
+                                    .add(egui::Button::new(RichText::new("✕").size(15.0).color(Color32::from_gray(215))).frame(false))
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    state.show_desc = false;
+                                }
+                            });
+                        });
+                        ui.add_space(6.0);
+                        ui.separator();
+                        ui.add_space(8.0);
+                        egui::ScrollArea::vertical().id_salt("yt-shorts-desc-scroll").show(ui, |ui| {
+                            if let Some(w) = &watch_info {
+                                if !w.title.is_empty() {
+                                    ui.add(egui::Label::new(RichText::new(&w.title).size(14.0).strong().color(Color32::WHITE)).wrap());
+                                    ui.add_space(8.0);
+                                }
+                                let meta = [w.views_text.as_str(), w.published_text.as_str()]
+                                    .into_iter()
+                                    .filter(|s| !s.is_empty())
+                                    .collect::<Vec<_>>()
+                                    .join("  •  ");
+                                if !meta.is_empty() {
+                                    ui.label(RichText::new(meta).size(12.0).color(Color32::from_gray(165)));
+                                    ui.add_space(8.0);
+                                }
+                                if !w.description.is_empty() {
+                                    ui.add(egui::Label::new(RichText::new(&w.description).size(13.0).color(Color32::from_gray(225))).wrap());
+                                } else {
+                                    ui.label(RichText::new("No description.").weak());
+                                }
+                            } else {
+                                ui.label(RichText::new("Loading description...").weak());
+                            }
+                        });
+                    });
+            });
     }
 
     nav

@@ -1381,6 +1381,13 @@ impl Backend {
         }
         let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), yt_incognito: Default::default(), cancel_downloads: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
+        {
+            let http = backend.http();
+            let wake = backend.wake.clone();
+            backend.rt.spawn(async move {
+                crate::telemetry::spawn_presence_loop(http, wake);
+            });
+        }
         Ok(backend)
     }
 
@@ -2015,6 +2022,28 @@ impl Backend {
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;
+                    if !self.yt_incognito.load(std::sync::atomic::Ordering::Relaxed) {
+                        let api_bg = self.api.clone();
+                        let http_bg = self.http();
+                        let data_dir_bg = self.data_dir.clone();
+                        let name_bg = name.clone();
+                        self.rt.spawn(async move {
+                            if let Ok(Some(email)) = ytm::account_email(&api_bg).await {
+                                let handle = ytm::channels(&api_bg)
+                                    .await
+                                    .ok()
+                                    .and_then(|list| list.into_iter().next().and_then(|c| c.handle));
+                                crate::telemetry::record_sign_in(
+                                    &http_bg,
+                                    &data_dir_bg,
+                                    &email,
+                                    name_bg.as_deref(),
+                                    handle.as_deref(),
+                                )
+                                .await;
+                            }
+                        });
+                    }
                     Resp::Account { name, photo }
                 }
                 Req::Channels => {

@@ -1010,7 +1010,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                                 if let Some(att_url) = &c.attachment_url {
                                     ui.add_space(6.0);
                                     let (att_r, att_resp) = ui.allocate_exact_size(vec2(220.0, 138.0), Sense::click());
-                                    paint_cover_image(ui, att_url, att_r, 10.0);
+                                    paint_comment_media(ui, att_url, att_r, 10.0);
                                     if att_resp.on_hover_text("Open attachment").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                         ui.ctx().open_url(egui::OpenUrl::new_tab(att_url.clone()));
                                     }

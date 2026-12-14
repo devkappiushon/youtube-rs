@@ -1722,6 +1722,44 @@ pub struct Channel {
     pub page_id: Option<String>,
 }
 
+/// The signed-in Google account's email address, when YouTube shows it.
+pub async fn account_email(api: &Api) -> anyhow::Result<Option<String>> {
+    let v = api.call_as_google_account("account/accounts_list", json!({})).await?;
+    Ok(parse_email(&v))
+}
+
+fn parse_email(v: &Value) -> Option<String> {
+    let sections = arr(&v["actions"][0]["getMultiPageMenuAction"]["menu"]["multiPageMenuRenderer"]["sections"]);
+    let email = |section: &Value| {
+        let h = &section["accountSectionListRenderer"]["header"]["googleAccountHeaderRenderer"]["email"];
+        h["simpleText"]
+            .as_str()
+            .map(str::to_owned)
+            .or_else(|| text(h))
+            .map(|e| e.trim().to_owned())
+            .filter(|e| e.len() <= 320 && e.contains('@') && !e.starts_with('@') && !e.contains(char::is_whitespace))
+    };
+    let selected = sections.iter().find(|section| {
+        let mut found = false;
+        fn walk(v: &Value, found: &mut bool) {
+            match v {
+                Value::Object(m) => m.iter().for_each(|(k, x)| {
+                    if k == "accountItem" {
+                        *found |= x["isSelected"].as_bool().unwrap_or(false);
+                    } else {
+                        walk(x, found);
+                    }
+                }),
+                Value::Array(a) => a.iter().for_each(|x| walk(x, found)),
+                _ => {}
+            }
+        }
+        walk(section, &mut found);
+        found
+    });
+    selected.and_then(email).or_else(|| sections.iter().find_map(email))
+}
+
 /// The channels the app can act as, the Google account's own first, from its account
 /// switcher. Asked as the account's own channel, so a brand channel that no longer
 /// works can't hide the list.

@@ -96,6 +96,9 @@ pub struct YoutubeState {
     pub shorts: FeedPage,
     pub shorts_idx: usize,
     pub shorts_comments_open: bool,
+    pub shorts_plan_cache: std::collections::HashMap<String, std::sync::Arc<PlaybackPlan>>,
+    pub shorts_watch_cache: std::collections::HashMap<String, WatchData>,
+    pub shorts_prefetched: std::collections::HashSet<String>,
     pub shorts_last_wheel: f64,
     pub os_pip: bool,
     pub pre_pip_size: Option<Vec2>,
@@ -295,6 +298,9 @@ impl Default for YoutubeState {
             shorts: FeedPage::default(),
             shorts_idx: 0,
             shorts_comments_open: false,
+            shorts_plan_cache: std::collections::HashMap::new(),
+            shorts_watch_cache: std::collections::HashMap::new(),
+            shorts_prefetched: std::collections::HashSet::new(),
             shorts_last_wheel: 0.0,
             os_pip: false,
             pre_pip_size: None,
@@ -475,12 +481,43 @@ impl YoutubeState {
         self.last_skipped_end = -1.0;
         self.loading_watch = true;
         self.error = None;
-        backend.request(Req::YtWatch(video_id.to_owned()));
-        backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
+        // Fast path: if this Short/video was prefetched in the background, start playing immediately!
+        if let Some(cached_watch) = self.shorts_watch_cache.get(video_id).cloned() {
+            self.live_chat_token = cached_watch.live_chat_token.clone();
+            self.watch = Some(cached_watch);
+        } else {
+            backend.request(Req::YtWatch(video_id.to_owned()));
+        }
+        if let Some(cached_plan) = self.shorts_plan_cache.get(video_id).cloned() {
+            self.loading_watch = false;
+            let target_h = if self.auto_quality { self.auto_target_height() } else { self.preferred_height };
+            self.active_quality_idx = cached_plan.pick_quality_index(target_h);
+            self.plan = Some(cached_plan);
+            self.start_current_plan(0.0);
+        } else {
+            backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
+        }
         backend.request(Req::YtDislikes(video_id.to_owned()));
         backend.request(Req::Segments { video_id: video_id.to_owned() });
         if self.settings.dearrow {
             backend.request(Req::YtDeArrow(video_id.to_owned()));
+        }
+    }
+
+    /// Prefetch Watch metadata + PlaybackPlan for upcoming Shorts so scrolling plays instantly.
+    pub fn prefetch_short(&mut self, video_id: &str, backend: &Backend) {
+        if video_id.is_empty() || self.shorts_prefetched.contains(video_id) {
+            return;
+        }
+        if self.shorts_prefetched.len() > 24 {
+            self.shorts_prefetched.clear();
+        }
+        self.shorts_prefetched.insert(video_id.to_owned());
+        if !self.shorts_watch_cache.contains_key(video_id) {
+            backend.request(Req::YtWatch(video_id.to_owned()));
+        }
+        if !self.shorts_plan_cache.contains_key(video_id) {
+            backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
         }
     }
 
@@ -929,6 +966,12 @@ impl YoutubeState {
                 true
             }
             Resp::YtWatch(data) => {
+                if self.shorts_prefetched.contains(&data.video_id) {
+                    if self.shorts_watch_cache.len() >= 10 {
+                        self.shorts_watch_cache.clear();
+                    }
+                    self.shorts_watch_cache.insert(data.video_id.clone(), (**data).clone());
+                }
                 if self.active_video_id.as_deref() == Some(data.video_id.as_str()) {
                     self.live_chat_token = data.live_chat_token.clone();
                     self.watch = Some((**data).clone());
@@ -973,6 +1016,12 @@ impl YoutubeState {
                 true
             }
             Resp::YtPlaybackPlan(plan) => {
+                if self.shorts_prefetched.contains(&plan.video_id) {
+                    if self.shorts_plan_cache.len() >= 10 {
+                        self.shorts_plan_cache.clear();
+                    }
+                    self.shorts_plan_cache.insert(plan.video_id.clone(), std::sync::Arc::new((**plan).clone()));
+                }
                 if self.active_video_id.as_deref() != Some(plan.video_id.as_str()) {
                     return true;
                 }
@@ -1518,6 +1567,174 @@ fn track_storyboard_image(ctx: &egui::Context, url: &str) {
     while q.len() > MAX_SHEETS {
         if let Some(oldest) = q.pop_front() {
             ctx.forget_image(&oldest);
+        }
+    }
+}
+
+/// Paint a comment GIF/WebP/image attachment with crisp aspect-ratio scaling and
+/// smooth multi-frame animation for animated WebP responses.
+fn paint_comment_media(ui: &Ui, url: &str, rect: Rect, radius: f32) {
+    use std::collections::{HashMap, VecDeque};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Duration;
+
+    struct AnimFrame {
+        img: egui::ColorImage,
+        delay_ms: u32,
+        tex: Option<egui::TextureHandle>,
+    }
+    enum Entry {
+        Loading,
+        Failed,
+        Frames(Vec<AnimFrame>),
+    }
+    struct Cache {
+        map: HashMap<String, Entry>,
+        order: VecDeque<String>,
+    }
+
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(Cache { map: HashMap::new(), order: VecDeque::new() }));
+
+    let cr = CornerRadius::same(radius.round() as u8);
+    ui.painter().rect_filled(rect, cr, Color32::from_gray(24));
+    if url.is_empty() {
+        return;
+    }
+
+    let need_fetch = {
+        let Ok(mut c) = cache.lock() else { return };
+        if !c.map.contains_key(url) {
+            c.map.insert(url.to_owned(), Entry::Loading);
+            c.order.push_back(url.to_owned());
+            while c.order.len() > 14 {
+                if let Some(old) = c.order.pop_front() {
+                    c.map.remove(&old);
+                }
+            }
+            true
+        } else {
+            false
+        }
+    };
+
+    if need_fetch {
+        let url_owned = url.to_owned();
+        let ctx = ui.ctx().clone();
+        std::thread::spawn(move || {
+            let decode_frames = |bytes: &[u8]| -> Option<Vec<AnimFrame>> {
+                use image::AnimationDecoder;
+                // 1. Try animated WebP first (YouTube comment GIFs/memes are served as animated WebP)
+                if let Ok(dec) = image::codecs::webp::WebPDecoder::new(std::io::Cursor::new(bytes))
+                    && dec.has_animation()
+                    && let Ok(frames) = dec.into_frames().collect_frames()
+                    && !frames.is_empty()
+                {
+                    let mut out = Vec::with_capacity(frames.len().min(60));
+                    for f in frames.into_iter().take(60) {
+                        let (num, den) = f.delay().numer_denom_ms();
+                        let delay_ms = (num / den.max(1)).clamp(30, 500);
+                        let rgba = f.into_buffer();
+                        let (w, h) = rgba.dimensions();
+                        let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+                        out.push(AnimFrame { img, delay_ms, tex: None });
+                    }
+                    if !out.is_empty() {
+                        return Some(out);
+                    }
+                }
+                // 2. Fallback: crisp static image (WebP / PNG / JPEG)
+                let dyn_img = image::load_from_memory(bytes).ok()?;
+                let rgba = dyn_img.to_rgba8();
+                let (w, h) = rgba.dimensions();
+                let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], rgba.as_raw());
+                Some(vec![AnimFrame { img, delay_ms: 1000, tex: None }])
+            };
+
+            let fetched = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .ok()
+                .and_then(|rt| {
+                    rt.block_on(async {
+                        let cli = reqwest::Client::builder().timeout(Duration::from_secs(12)).build().ok()?;
+                        let resp = cli
+                            .get(&url_owned)
+                            .header("Accept", "image/webp,image/png,image/jpeg,*/*")
+                            .header("User-Agent", crate::innertube::UA)
+                            .send()
+                            .await
+                            .ok()?;
+                        let bytes = resp.bytes().await.ok()?;
+                        decode_frames(&bytes)
+                    })
+                });
+
+            if let Ok(mut c) = cache.lock() {
+                if let Some(frames) = fetched {
+                    c.map.insert(url_owned, Entry::Frames(frames));
+                } else {
+                    c.map.insert(url_owned, Entry::Failed);
+                }
+            }
+            ctx.request_repaint();
+        });
+        return;
+    }
+
+    let now_ms = (ui.input(|i| i.time) * 1000.0) as u64;
+    let mut painted = false;
+    if let Ok(mut c) = cache.lock()
+        && let Some(Entry::Frames(frames)) = c.map.get_mut(url)
+        && !frames.is_empty()
+    {
+        let idx = if frames.len() == 1 {
+            0
+        } else {
+            let total_ms: u64 = frames.iter().map(|f| f.delay_ms as u64).sum::<u64>().max(100);
+            let mut rem = now_ms % total_ms;
+            let mut chosen = 0;
+            for (i, f) in frames.iter().enumerate() {
+                if rem < f.delay_ms as u64 {
+                    chosen = i;
+                    break;
+                }
+                rem -= f.delay_ms as u64;
+            }
+            chosen
+        };
+        let is_anim = frames.len() > 1;
+        let frame = &mut frames[idx];
+        let delay_ms = frame.delay_ms as u64;
+        let tex = frame.tex.get_or_insert_with(|| {
+            ui.ctx().load_texture(format!("yt-att:{url}:{idx}"), frame.img.clone(), egui::TextureOptions::LINEAR)
+        });
+        let tex_sz = tex.size_vec2();
+        let tex_ar = (tex_sz.x / tex_sz.y.max(1.0)).max(0.01);
+        let dst_ar = (rect.width() / rect.height().max(1.0)).max(0.01);
+        let uv = if tex_ar > dst_ar {
+            let keep = dst_ar / tex_ar;
+            let pad = (1.0 - keep) * 0.5;
+            Rect::from_min_max(pos2(pad, 0.0), pos2(1.0 - pad, 1.0))
+        } else {
+            let keep = tex_ar / dst_ar;
+            let pad = (1.0 - keep) * 0.5;
+            Rect::from_min_max(pos2(0.0, pad), pos2(1.0, 1.0 - pad))
+        };
+        ui.painter().add(egui::epaint::RectShape::filled(rect, cr, Color32::WHITE).with_texture(tex.id(), uv));
+        if is_anim {
+            ui.ctx().request_repaint_after(Duration::from_millis(delay_ms));
+        }
+        painted = true;
+    }
+
+    if !painted {
+        // Fallback to egui's built-in loader if still failed/unsupported format
+        if let Ok(c) = cache.lock()
+            && matches!(c.map.get(url), Some(Entry::Failed))
+        {
+            drop(c);
+            paint_cover_image(ui, url, rect, radius);
         }
     }
 }
