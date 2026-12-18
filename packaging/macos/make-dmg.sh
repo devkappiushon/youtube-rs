@@ -3,7 +3,7 @@
 # and create a drag-to-Applications compressed .dmg + .zip.
 set -euo pipefail
 
-VERSION="${1:-0.5.0-beta.1}"
+VERSION="${1:?Pass the Cargo package version}"
 OUT_DIR="dist"
 APP="$OUT_DIR/YouTube.app"
 DMG_STAGE="$OUT_DIR/dmg-stage"
@@ -12,6 +12,8 @@ rm -rf "$APP" "$DMG_STAGE"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 
 cp target/release/youtube-rs "$APP/Contents/MacOS/youtube-rs"
+
+cp LICENSE THIRD_PARTY.md dist/THIRD_PARTY.txt "$APP/Contents/Resources/"
 
 # Generate icon.icns from assets/icon/icon-macos.png using sips + iconutil
 if [ -f assets/icon/icon-macos.png ]; then
@@ -51,10 +53,11 @@ dylibbundler -od -b \
   -d "$APP/Contents/Frameworks" \
   -p "@executable_path/../Frameworks/"
 
-# Ad-hoc sign so Apple Silicon Gatekeeper doesn't reject modified dylib rpaths
+# Sign after rewriting library paths. This provides no Apple publisher identity.
 codesign --force --deep --sign - "$APP"
+codesign --verify --deep --strict "$APP"
 
-# 1. Portable ZIP (for Homebrew Cask & direct unzip)
+# 1. App bundle ZIP (for Homebrew Cask & direct unzip)
 ditto -c -k --sequesterRsrc --keepParent "$APP" youtube-rs-macos-arm64.zip
 
 # 2. Drag-to-Applications DMG

@@ -963,6 +963,7 @@ impl App {
 
     pub(super) fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool) {
         self.fullscreen = on;
+        self.yt.reset_overlay();
         self.video_full = false;
         // A seek dragged when the view changed under it ends, and the cover player starts out shown.
         self.seek_drag = None;

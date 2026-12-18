@@ -1,18 +1,5 @@
-# Security Policy
+# Reporting a security issue
 
-## Supported Versions
+Do not post vulnerabilities, tokens or private logs in ordinary issues. Use [private vulnerability reporting](https://github.com/manish0467/youtube-rs/security/advisories/new) if available. Otherwise contact the repository owner privately before sharing details. Include the affected version, operating system and impact.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 0.3.x   | :white_check_mark: |
-| < 0.3   | :x:                |
-
-## Reporting a Vulnerability
-
-Please don't report security vulnerabilities through public GitHub issues, discussions or pull requests.
-
-Instead, report them through GitHub's [private vulnerability reporting](https://github.com/grapedjuice/ytm-rs/security/advisories/new). You can find out more about the process [here](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability).
-
-You should get a reply within 7 days. If the vulnerability is accepted, a fix will be released and a security advisory published, crediting you unless you ask not to be. If it's declined, you'll be told why.
-
-Please don't disclose the vulnerability publicly until a fix has been released.
+This project is in beta. Check the latest release and [signing policy](CODE_SIGNING.md) before distributing a build.

@@ -36,19 +36,9 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     let _ = player.toggle_pause();
                     toggled_play = Some(state.status.paused);
                 }
-                if i.key_pressed(egui::Key::J) {
-                    let _ = player.seek_rel(-10.0);
-                    seek_delta = Some(-10);
-                } else if i.key_pressed(egui::Key::ArrowLeft) {
-                    let _ = player.seek_rel(-5.0);
-                    seek_delta = Some(-5);
-                }
-                if i.key_pressed(egui::Key::L) {
-                    let _ = player.seek_rel(10.0);
-                    seek_delta = Some(10);
-                } else if i.key_pressed(egui::Key::ArrowRight) {
-                    let _ = player.seek_rel(5.0);
-                    seek_delta = Some(5);
+                seek_delta = seek_shortcut(i);
+                if let Some(delta) = seek_delta {
+                    let _ = player.seek_rel(f64::from(delta));
                 }
                 if i.key_pressed(egui::Key::Home) {
                     let _ = player.seek_abs(0.0);
@@ -117,6 +107,8 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
                 if i.key_pressed(egui::Key::T) {
                     state.theater = !state.theater;
+                    state.last_mouse_pos = None;
+                    state.settings_menu = SettingsMenu::Closed;
                 }
                 if i.key_pressed(egui::Key::F) {
                     *nav = YtNav::ToggleFullscreen;
@@ -161,7 +153,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 state.center_anim = Some((now_playing, now));
             }
             if let Some(sd) = seek_delta {
-                state.seek_anim = Some((sd, now));
+                record_seek(&mut state.seek_anim, sd, now);
             }
             if let Some((pct, muted)) = vol_osd_set {
                 state.volume_osd = Some((pct, muted, now + 0.95));
@@ -200,9 +192,9 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             }
 
             // Red YouTube play symbol splash before stream loads, then circular buffering spinner
-            if state.loading_watch && state.plan.is_none() {
+            if state.loading_watch && state.plan.is_none() && !state.reconnecting() {
                 paint_yt_splash_logo(ui.painter(), rect.center());
-            } else if state.loading_watch || state.status.buffering {
+            } else if !state.reconnecting() && (state.loading_watch || state.status.buffering) {
                 let spin_r = Rect::from_center_size(rect.center(), vec2(44.0, 44.0));
                 ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(150));
                 let mut sp_ui = ui.new_child(egui::UiBuilder::new().max_rect(spin_r));
@@ -211,27 +203,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 });
             }
 
-            // Side `- 5` / `+ 5` / `- 10` / `+ 10` YouTube seek overlay animation (0.55s)
-            if let Some((delta, started)) = state.seek_anim {
-                let t = ((now - started) / 0.55) as f32;
-                if (0.0..1.0).contains(&t) {
-                    let alpha = (1.0 - t * t).clamp(0.0, 1.0);
-                    let col = Color32::from_white_alpha((255.0 * alpha) as u8);
-                    let shadow = Color32::from_black_alpha((170.0 * alpha) as u8);
-                    let (pos_p, lbl) = if delta < 0 {
-                        (pos2(rect.left() + rect.width() * 0.14, rect.center().y), format!("‹  - {}", -delta))
-                    } else {
-                        (pos2(rect.right() - rect.width() * 0.14, rect.center().y), format!("+ {}  ›", delta))
-                    };
-                    let font = egui::FontId::proportional(20.0);
-                    ui.painter().text(pos_p + vec2(0.0, 1.5), Align2::CENTER_CENTER, &lbl, font.clone(), shadow);
-                    ui.painter().text(pos_p, Align2::CENTER_CENTER, &lbl, font, col);
-                    ui.ctx().request_repaint();
-                } else if t >= 1.0 {
-                    state.seek_anim = None;
-                }
-            }
-
+            state.playback_notice(ui, rect);
             // Centered expanding/fading YouTube Play/Pause circle ripple animation (0.45s)
             if let Some((is_play, started)) = state.center_anim {
                 let t = ((now - started) / 0.45) as f32;
@@ -327,7 +299,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 state.show_osd("Sleep timer ended", now);
             }
 
-            // YouTube-style Volume Up/Down OSD (top-center `%` box + centered dark circle speaker icon)
+            paint_seek_feedback(ui, rect, &mut state.seek_anim, now);
             paint_volume_osd(ui, rect, state, now);
 
             // End-screen YouTube video recommendations overlay (shown when video finishes and Autoplay is off)
@@ -342,14 +314,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             // Overlaid YouTube bottom controls: hide immediately when pointer leaves video,
             // and auto-hide controls + cursor after 2.5s of inactivity while pointer rests inside.
             let hovering_video = ui.rect_contains_pointer(rect);
-            let ctrl_zone = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 78.0), rect.right_bottom());
-            let hovering_controls = ui.rect_contains_pointer(ctrl_zone);
-            let mouse_idle = update_player_pointer_idle(ui, rect, state, now);
-            let show_controls = is_ended
-                || state.status.paused
-                || state.settings_menu != SettingsMenu::Closed
-                || ui.ctx().any_popup_open()
-                || (hovering_video && (!mouse_idle || hovering_controls));
+            let show_controls = controls_visible(ui, rect, state, now, is_ended);
             if hovering_video && !show_controls {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::None);
             }
@@ -410,17 +375,9 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     let knob_r = if bar_hot { 6.5 } else { 4.8 };
                     ui.painter().circle_filled(pos2(played_x, cy), knob_r, Color32::from_rgb(255, 20, 45));
                     if bar_hot
-                        && let Some(ptr) = bar_resp.hover_pos()
+                        && let Some(ptr) = bar_resp.hover_pos().or_else(|| bar_resp.interact_pointer_pos())
                     {
-                        let hover_sec = ((ptr.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0) as f64 * dur;
-                        let tip = fmt_secs(hover_sec);
-                        let cx = ptr.x.clamp(track.left() + 84.0, track.right() - 84.0);
-                        if let Some(spec) = state.plan.as_ref().and_then(|p| p.storyboard_spec.as_deref()) {
-                            paint_storyboard_preview(ui, spec, hover_sec, dur, pos2(cx, track.top() - 8.0), &tip);
-                        } else {
-                            let tip_pos = pos2(ptr.x.clamp(track.left() + 24.0, track.right() - 24.0), track.top() - 14.0);
-                            ui.painter().text(tip_pos, Align2::CENTER_CENTER, tip, egui::FontId::proportional(11.5), Color32::WHITE);
-                        }
+                        timeline_preview(ui, state, track, ptr.x, dur);
                     }
                     if (bar_resp.clicked() || bar_resp.dragged())
                         && let Some(ptr) = bar_resp.interact_pointer_pos()
@@ -566,6 +523,8 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                                     if th_resp.on_hover_text(if state.theater { "Default view (t)" } else { "Theater mode (t)" }).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                                         overlay_interacted = true;
                                         state.theater = !state.theater;
+                                        state.last_mouse_pos = None;
+                                        state.settings_menu = SettingsMenu::Closed;
                                     }
 
                                     // Miniplayer / PiP button (returns to previous tab with floating corner PiP)
@@ -649,10 +608,10 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                         let rel_x = (ptr.x - rect.left()) / rect.width().max(1.0);
                         if rel_x < 0.30 {
                             let _ = player.seek_rel(-10.0);
-                            state.seek_anim = Some((-10, now));
+                            record_seek(&mut state.seek_anim, -10, now);
                         } else if rel_x > 0.70 {
                             let _ = player.seek_rel(10.0);
-                            state.seek_anim = Some((10, now));
+                            record_seek(&mut state.seek_anim, 10, now);
                         } else {
                             *nav = YtNav::ToggleFullscreen;
                         }
@@ -669,11 +628,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     }
                 }
             }
-        }
-
-        if let Some(err) = &state.error {
-            ui.add_space(4.0);
-            ui.colored_label(Color32::LIGHT_RED, format!("Playback error: {err}"));
         }
 
         ui.add_space(12.0);
@@ -1761,6 +1715,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
         let dur = state.status.duration;
         let mut osd_msg: Option<String> = None;
         let mut toggled_play: Option<bool> = None;
+        let mut seek_delta = None;
         let mut toggle_cc = false;
         let mut vol_osd_set: Option<(u32, bool)> = None;
         ctx.input(|i| {
@@ -1769,19 +1724,9 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 let _ = player.toggle_pause();
                 toggled_play = Some(state.status.paused);
             }
-            if i.key_pressed(egui::Key::J) {
-                let _ = player.seek_rel(-10.0);
-                osd_msg = Some("⏪ -10s".into());
-            } else if i.key_pressed(egui::Key::ArrowLeft) {
-                let _ = player.seek_rel(-5.0);
-                osd_msg = Some("⏪ -5s".into());
-            }
-            if i.key_pressed(egui::Key::L) {
-                let _ = player.seek_rel(10.0);
-                osd_msg = Some("⏩ +10s".into());
-            } else if i.key_pressed(egui::Key::ArrowRight) {
-                let _ = player.seek_rel(5.0);
-                osd_msg = Some("⏩ +5s".into());
+            seek_delta = seek_shortcut(i);
+            if let Some(delta) = seek_delta {
+                let _ = player.seek_rel(f64::from(delta));
             }
             for (digit, key) in [
                 (0, egui::Key::Num0), (1, egui::Key::Num1), (2, egui::Key::Num2),
@@ -1858,6 +1803,9 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
         if let Some(now_playing) = toggled_play {
             state.center_anim = Some((now_playing, now));
         }
+        if let Some(delta) = seek_delta {
+            record_seek(&mut state.seek_anim, delta, now);
+        }
         if let Some((pct, muted)) = vol_osd_set {
             state.volume_osd = Some((pct, muted, now + 0.95));
         }
@@ -1878,6 +1826,10 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 player.paint(ui, rect, use_opengl);
             }
 
+            if !state.reconnecting() && (state.status.buffering || state.loading_watch) {
+                egui::Spinner::new().color(Color32::WHITE).paint_at(ui, Rect::from_center_size(rect.center(), vec2(32.0, 32.0)));
+            }
+            state.playback_notice(ui, rect);
             // Centered Play/Pause ripple animation
             if let Some((is_play, started)) = state.center_anim {
                 let t = ((now - started) / 0.45) as f32;
@@ -1909,6 +1861,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 }
             }
 
+            paint_seek_feedback(ui, rect, &mut state.seek_anim, now);
             paint_volume_osd(ui, rect, state, now);
 
             let mut overlay_interacted = false;
@@ -1919,14 +1872,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
             if is_ended_fs && paint_end_screen_overlay(ui, rect, state, &mut nav) {
                 overlay_interacted = true;
             }
-            let hovering_fs = ui.rect_contains_pointer(rect);
-            let fs_ctrl_zone = Rect::from_min_max(pos2(rect.left(), rect.bottom() - 82.0), rect.right_bottom());
-            let hovering_fs_controls = ui.rect_contains_pointer(fs_ctrl_zone);
-            let mouse_idle_fs = update_player_pointer_idle(ui, rect, state, now);
-            let show_controls = is_ended_fs
-                || state.status.paused
-                || state.settings_menu != SettingsMenu::Closed
-                || (hovering_fs && (!mouse_idle_fs || hovering_fs_controls));
+            let show_controls = controls_visible(ui, rect, state, now, is_ended_fs);
             if !show_controls {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::None);
             }
@@ -1980,14 +1926,9 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 if !is_live {
                     ui.painter().circle_filled(pos2(played_x, cy), if bar_hot { 7.0 } else { 5.0 }, Color32::from_rgb(255, 20, 45));
                     if bar_hot
-                        && let Some(ptr) = bar_resp.hover_pos()
+                        && let Some(ptr) = bar_resp.hover_pos().or_else(|| bar_resp.interact_pointer_pos())
                     {
-                        let hover_sec = ((ptr.x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0) as f64 * dur;
-                        let tip = fmt_secs(hover_sec);
-                        let cx = ptr.x.clamp(track.left() + 84.0, track.right() - 84.0);
-                        if let Some(spec) = state.plan.as_ref().and_then(|p| p.storyboard_spec.as_deref()) {
-                            paint_storyboard_preview(ui, spec, hover_sec, dur, pos2(cx, track.top() - 8.0), &tip);
-                        }
+                        timeline_preview(ui, state, track, ptr.x, dur);
                     }
                     if (bar_resp.clicked() || bar_resp.dragged())
                         && let Some(ptr) = bar_resp.interact_pointer_pos()
@@ -2563,30 +2504,100 @@ fn paint_end_screen_overlay(ui: &mut Ui, rect: Rect, state: &YoutubeState, nav: 
     interacted
 }
 
-/// Track pointer movement inside the video player; returns `true` once the cursor has
-/// been stationary for >2.5 seconds (so controls + cursor auto-hide like real YouTube).
-fn update_player_pointer_idle(ui: &Ui, rect: Rect, state: &mut YoutubeState, now: f64) -> bool {
-    const IDLE_SECS: f64 = 2.5;
-    let ptr = ui.ctx().pointer_latest_pos();
-    let clicked = ui.input(|i| i.pointer.any_pressed() || i.pointer.any_down());
-    let Some(p) = ptr else { return true };
-    if !rect.contains(p) {
+fn controls_visible(ui: &Ui, rect: Rect, state: &mut YoutubeState, now: f64, ended: bool) -> bool {
+    if ended || state.settings_menu != SettingsMenu::Closed || ui.ctx().any_popup_open() {
         return true;
     }
-    let moved = state.last_mouse_pos.is_none_or(|prev| prev.distance(p) > 2.0);
-    if moved || clicked || state.last_mouse_move <= 0.0 {
+    let Some(p) = ui.ctx().pointer_latest_pos().filter(|_| ui.rect_contains_pointer(rect)) else {
+        state.last_mouse_pos = None;
+        return false;
+    };
+    if state.last_mouse_pos.is_none_or(|prev| prev.distance(p) > 2.0) || ui.input(|i| i.pointer.any_pressed() || i.pointer.any_down()) {
         state.last_mouse_pos = Some(p);
         state.last_mouse_move = now;
     }
-    let elapsed = now - state.last_mouse_move;
-    if elapsed >= IDLE_SECS {
-        true
-    } else {
-        if !state.status.paused {
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((IDLE_SECS - elapsed + 0.05).max(0.05)));
-        }
-        false
+    let remaining = 2.5 - (now - state.last_mouse_move);
+    if remaining <= 0.0 {
+        return false;
     }
+    // Paused video produces no new frames to expire the overlay.
+    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+    true
+}
+
+pub(super) fn timeline_preview(ui: &Ui, state: &YoutubeState, track: Rect, x: f32, duration: f64) {
+    if !track.is_positive() { return; }
+    let seconds = ((x - track.left()) / track.width().max(1.0)).clamp(0.0, 1.0) as f64 * duration;
+    let tip = fmt_secs(seconds);
+    let pad = 84.0_f32.min(track.width().max(0.0) * 0.49);
+    let cx = x.clamp(track.left() + pad, track.right() - pad);
+    if track.width() >= 168.0 && track.top() - ui.clip_rect().top() >= 120.0
+        && let Some(spec) = state.plan.as_ref().and_then(|p| p.storyboard_spec.as_deref())
+    {
+        paint_storyboard_preview(ui, spec, seconds, duration, pos2(cx, track.top() - 8.0), &tip);
+    } else {
+        let pill = Rect::from_center_size(pos2(cx, track.top() - 18.0), vec2(72.0, 24.0));
+        ui.painter().rect_filled(pill, 12, Color32::from_black_alpha(190));
+        ui.painter().text(pill.center(), Align2::CENTER_CENTER, tip, crate::theme::regular(12.0), Color32::WHITE);
+    }
+}
+
+pub(super) fn seek_shortcut(input: &egui::InputState) -> Option<i32> {
+    use egui::Key;
+    [(Key::J, -10), (Key::ArrowLeft, -5), (Key::L, 10), (Key::ArrowRight, 5)]
+        .into_iter()
+        .find_map(|(key, seconds)| input.key_pressed(key).then_some(seconds))
+}
+
+const SEEK_DURATION: f64 = 0.7;
+
+pub(super) fn record_seek(animation: &mut Option<(i32, f64)>, delta: i32, now: f64) {
+    let previous = animation.filter(|(total, started)| total.signum() == delta.signum() && now - started < SEEK_DURATION);
+    *animation = Some((previous.map_or(delta, |(total, _)| total + delta), now));
+}
+
+pub(super) fn paint_seek_feedback(ui: &Ui, rect: Rect, animation: &mut Option<(i32, f64)>, now: f64) {
+    let Some((seconds, started)) = *animation else { return };
+    let t = ((now - started) / SEEK_DURATION) as f32;
+    if t >= 1.0 {
+        *animation = None;
+        return;
+    }
+    let direction = seconds.signum() as f32;
+    let alpha = ((1.0 - t) * 3.0).clamp(0.0, 1.0);
+    let center = rect.center() + vec2(rect.width() * 0.32 * direction, 0.0);
+    let painter = ui.painter().with_clip_rect(rect);
+    let scale = (rect.width() / 360.0).min(rect.height() / 180.0).min(1.0);
+    painter.circle_filled(center, (46.0 + 7.0 * t) * scale, Color32::from_black_alpha((140.0 * alpha) as u8));
+    // Pulse three triangles in sequence toward the edge being sought.
+    for n in 0..3 {
+        let x = (n as f32 - 1.0) * 13.0;
+        let pulse = (1.0 - (t * 5.0 - n as f32 - 0.5).abs()).max(0.0);
+        let point = |dx, y| center + vec2((x + dx) * direction, y) * scale;
+        painter.add(egui::Shape::convex_polygon(
+            vec![point(-5.0, -17.0), point(6.0, -9.0), point(-5.0, -1.0)],
+            Color32::from_white_alpha(((110.0 + 145.0 * pulse) * alpha) as u8),
+            egui::Stroke::NONE,
+        ));
+    }
+    painter.text(
+        center + vec2(0.0, 12.0 * scale), Align2::CENTER_CENTER,
+        crate::tr!("player-seek-seconds", count = seconds.abs()),
+        egui::FontId::proportional(13.0 * scale), Color32::from_white_alpha((255.0 * alpha) as u8),
+    );
+    ui.ctx().request_repaint();
+}
+
+#[test]
+fn seek_feedback_groups_only_recent_seeks_in_the_same_direction() {
+    let mut animation = None;
+    record_seek(&mut animation, 5, 1.0);
+    record_seek(&mut animation, 5, 1.2);
+    assert_eq!(animation, Some((10, 1.2)));
+    record_seek(&mut animation, -5, 1.3);
+    assert_eq!(animation, Some((-5, 1.3)));
+    record_seek(&mut animation, -5, 2.5);
+    assert_eq!(animation, Some((-5, 2.5)));
 }
 
 /// YouTube-style Volume Up/Down OSD: sleek top-center percentage box (`95%`) +

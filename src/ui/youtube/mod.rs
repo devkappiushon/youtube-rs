@@ -96,9 +96,10 @@ pub struct YoutubeState {
     pub shorts: FeedPage,
     pub shorts_idx: usize,
     pub shorts_comments_open: bool,
-    pub shorts_plan_cache: std::collections::HashMap<String, std::sync::Arc<PlaybackPlan>>,
-    pub shorts_watch_cache: std::collections::HashMap<String, WatchData>,
-    pub shorts_prefetched: std::collections::HashSet<String>,
+    recovery: recovery::Recovery,
+    short_cache: short_cache::Cache,
+    local_short: Option<short_cache::Media>,
+    quality_change: short_cache::QualityChange,
     pub shorts_last_wheel: f64,
     pub os_pip: bool,
     pub pre_pip_size: Option<Vec2>,
@@ -182,6 +183,7 @@ pub struct YoutubeState {
     pub settings_tab: crate::ui::yt_settings::YtSettingsTab,
     pub shorts_limit_modal: bool,
     pub shorts_limit_draft: u32,
+    pub resume_order: std::collections::VecDeque<String>,
     pub watch_progress: std::collections::HashMap<String, (f64, f64)>,
     pub hidden_videos: std::collections::HashSet<String>,
     pub hidden_channels: std::collections::HashSet<String>,
@@ -263,6 +265,7 @@ pub enum HistoryFilter {
 
 impl Default for YoutubeState {
     fn default() -> Self {
+        short_cache::cleanup();
         let settings = crate::ui::yt_settings::YtSettings::load();
         let player = match VideoPlayer::new() {
             Ok(p) => {
@@ -298,9 +301,10 @@ impl Default for YoutubeState {
             shorts: FeedPage::default(),
             shorts_idx: 0,
             shorts_comments_open: false,
-            shorts_plan_cache: std::collections::HashMap::new(),
-            shorts_watch_cache: std::collections::HashMap::new(),
-            shorts_prefetched: std::collections::HashSet::new(),
+            recovery: Default::default(),
+            short_cache: Default::default(),
+            local_short: None,
+            quality_change: Default::default(),
             shorts_last_wheel: 0.0,
             os_pip: false,
             pre_pip_size: None,
@@ -384,6 +388,7 @@ impl Default for YoutubeState {
             settings_tab: crate::ui::yt_settings::YtSettingsTab::Account,
             shorts_limit_modal: false,
             shorts_limit_draft: 60,
+            resume_order: Default::default(),
             watch_progress: std::collections::HashMap::new(),
             hidden_videos: std::collections::HashSet::new(),
             hidden_channels: std::collections::HashSet::new(),
@@ -450,6 +455,8 @@ impl YoutubeState {
         self.hover_idle_since = None;
         self.last_status_poll = None;
         self.status = PlayerStatus::default();
+        self.recovery = Default::default();
+        self.refresh_resume_at = None;
         self.active_video_id = Some(video_id.to_owned());
         self.watch = None;
         self.comments = YtCommentsPage::default();
@@ -470,7 +477,7 @@ impl YoutubeState {
         self.dearrow_title = None;
         self.share_open = false;
         self.share_target = None;
-        self.settings_menu = SettingsMenu::Closed;
+        self.reset_overlay();
         self.eof_handled = false;
         self.live_chat.clear();
         self.live_chat_token = None;
@@ -481,21 +488,26 @@ impl YoutubeState {
         self.last_skipped_end = -1.0;
         self.loading_watch = true;
         self.error = None;
-        // Fast path: if this Short/video was prefetched in the background, start playing immediately!
-        if let Some(cached_watch) = self.shorts_watch_cache.get(video_id).cloned() {
-            self.live_chat_token = cached_watch.live_chat_token.clone();
-            self.watch = Some(cached_watch);
-        } else {
-            backend.request(Req::YtWatch(video_id.to_owned()));
-        }
-        if let Some(cached_plan) = self.shorts_plan_cache.get(video_id).cloned() {
+        self.local_short = None;
+        self.quality_change = Default::default();
+        if let Some(short_cache::Prepared { plan, watch, media }) = self.short_cache.take(video_id, backend) {
+            self.watch = watch;
             self.loading_watch = false;
-            let target_h = if self.auto_quality { self.auto_target_height() } else { self.preferred_height };
-            self.active_quality_idx = cached_plan.pick_quality_index(target_h);
-            self.plan = Some(cached_plan);
+            if let Some(media) = media.filter(|_| !self.settings.data_saver) {
+                self.last_net_bps = media.throughput;
+                self.local_short = Some(media);
+            }
+            self.active_quality_idx = match &self.local_short {
+                Some(media) if self.auto_quality => media.index,
+                _ => plan.pick_quality_index(self.target_height()),
+            };
+            self.plan = Some(std::sync::Arc::new(plan));
             self.start_current_plan(0.0);
         } else {
             backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
+        }
+        if self.watch.is_none() {
+            backend.request(Req::YtWatch(video_id.to_owned()));
         }
         backend.request(Req::YtDislikes(video_id.to_owned()));
         backend.request(Req::Segments { video_id: video_id.to_owned() });
@@ -504,21 +516,27 @@ impl YoutubeState {
         }
     }
 
-    /// Prefetch Watch metadata + PlaybackPlan for upcoming Shorts so scrolling plays instantly.
-    pub fn prefetch_short(&mut self, video_id: &str, backend: &Backend) {
-        if video_id.is_empty() || self.shorts_prefetched.contains(video_id) {
-            return;
-        }
-        if self.shorts_prefetched.len() > 24 {
-            self.shorts_prefetched.clear();
-        }
-        self.shorts_prefetched.insert(video_id.to_owned());
-        if !self.shorts_watch_cache.contains_key(video_id) {
-            backend.request(Req::YtWatch(video_id.to_owned()));
-        }
-        if !self.shorts_plan_cache.contains_key(video_id) {
-            backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
-        }
+    pub fn reset_overlay(&mut self) {
+        self.last_mouse_pos = None;
+        self.settings_menu = SettingsMenu::Closed;
+        self.volume_expanded = false;
+        self.center_anim = None;
+        self.seek_anim = None;
+        self.watch_scrolled_past = false;
+    }
+
+    pub fn clear_resume(&mut self) {
+        self.resume_order.clear();
+        self.watch_progress.clear();
+    }
+
+    pub fn release_shorts(&mut self) {
+        self.short_cache.clear();
+        self.local_short = None;
+    }
+
+    fn target_height(&self) -> u32 {
+        if self.auto_quality { self.auto_target_height() } else { self.preferred_height }
     }
 
     /// Start playing a playlist queue (optionally shuffled).
@@ -786,7 +804,10 @@ impl YoutubeState {
 
     /// Poll `libmpv` status (throttled to ~15 Hz to avoid per-frame FFI/mutex contention),
     /// run SponsorBlock auto-skip, and advance queue/autoplay on EOF.
-    pub fn tick(&mut self) {
+    pub fn tick(&mut self, shorts: bool) {
+        if !shorts {
+            self.short_cache.clear();
+        }
         let Some(player) = &self.player else { return };
         let now_inst = std::time::Instant::now();
         if self.status.active
@@ -799,14 +820,14 @@ impl YoutubeState {
         if !self.status.active {
             return;
         }
-        if self.status.cache_speed_bps > 0 {
+        if self.local_short.is_none() && self.status.cache_speed_bps > 0 {
             self.last_net_bps = if self.last_net_bps == 0 {
                 self.status.cache_speed_bps
             } else {
                 (self.last_net_bps * 3 + self.status.cache_speed_bps) / 4
             };
         }
-        if self.status.eof && !self.eof_handled && self.status.duration > 1.0 {
+        if !shorts && self.status.eof && !self.eof_handled && self.status.duration > 1.0 {
             self.eof_handled = true;
             if let Some(next_id) = self.next_video_id() {
                 self.pending_watch = Some(next_id);
@@ -814,6 +835,22 @@ impl YoutubeState {
             return;
         }
         if self.status.paused {
+            return;
+        }
+        if self.auto_quality && self.local_short.is_none() && !self.loading_watch
+            && let Some(plan) = &self.plan
+            && !plan.is_live && !plan.videos.is_empty()
+            && let Some(index) = self.quality_change.update(now_inst, &self.status, self.active_quality_idx, plan, self.auto_target_height())
+        {
+            self.active_quality_idx = index;
+            let speed = self.status.speed;
+            self.start_current_plan(self.status.position);
+            if let Some(player) = &self.player {
+                let _ = player.set_speed(speed);
+                if let Some(track) = self.active_caption_idx.and_then(|i| self.plan.as_ref()?.captions.get(i)) {
+                    let _ = player.add_subtitle(&track.url, &track.name, &track.lang_code);
+                }
+            }
             return;
         }
         // Only record watch progress & sync Watch History when the current video's own stream is loaded.
@@ -825,7 +862,16 @@ impl YoutubeState {
             && self.status.duration > 10.0
             && self.status.position > 1.0
         {
-            self.watch_progress.insert(vid.clone(), (self.status.position, self.status.duration));
+            if !shorts && self.plan.as_ref().is_some_and(|p| !p.is_live) {
+                if self.resume_order.front() != Some(vid) {
+                    self.resume_order.retain(|id| id != vid);
+                    self.resume_order.push_front(vid.clone());
+                    if self.resume_order.len() > 250 && let Some(old) = self.resume_order.pop_back() {
+                        self.watch_progress.remove(&old);
+                    }
+                }
+                self.watch_progress.insert(vid.clone(), (self.status.position, self.status.duration));
+            }
             if self.status.position >= 2.0 && (self.status.position - self.last_reported_pos).abs() >= 30.0 {
                 self.last_reported_pos = self.status.position;
                 self.pending_report_watch = Some((vid.clone(), self.status.position));
@@ -861,8 +907,13 @@ impl YoutubeState {
                 self.loading_feed = false;
                 if *append {
                     append_unique(&mut self.shorts, page);
+                    // Bound feed metadata while keeping a substantial back-scroll history.
+                    let discard = self.shorts_idx.saturating_sub(200).min(self.shorts.videos.len());
+                    self.shorts.videos.drain(..discard);
+                    self.shorts_idx -= discard;
                 } else {
                     self.last_continuation = None;
+                    self.shorts_idx = 0;
                     self.shorts = page.clone();
                 }
                 true
@@ -966,12 +1017,6 @@ impl YoutubeState {
                 true
             }
             Resp::YtWatch(data) => {
-                if self.shorts_prefetched.contains(&data.video_id) {
-                    if self.shorts_watch_cache.len() >= 10 {
-                        self.shorts_watch_cache.clear();
-                    }
-                    self.shorts_watch_cache.insert(data.video_id.clone(), (**data).clone());
-                }
                 if self.active_video_id.as_deref() == Some(data.video_id.as_str()) {
                     self.live_chat_token = data.live_chat_token.clone();
                     self.watch = Some((**data).clone());
@@ -1015,13 +1060,14 @@ impl YoutubeState {
                 }
                 true
             }
-            Resp::YtPlaybackPlan(plan) => {
-                if self.shorts_prefetched.contains(&plan.video_id) {
-                    if self.shorts_plan_cache.len() >= 10 {
-                        self.shorts_plan_cache.clear();
-                    }
-                    self.shorts_plan_cache.insert(plan.video_id.clone(), std::sync::Arc::new((**plan).clone()));
+            Resp::YtPlaybackFailed(id) => {
+                if self.active_video_id.as_ref() == Some(id) && self.loading_watch {
+                    self.loading_watch = false;
+                    self.error = Some(crate::tr!("yt-playback-failed").into());
                 }
+                true
+            }
+            Resp::YtPlaybackPlan(plan) => {
                 if self.active_video_id.as_deref() != Some(plan.video_id.as_str()) {
                     return true;
                 }
@@ -1047,6 +1093,7 @@ impl YoutubeState {
                 });
                 self.plan = Some(std::sync::Arc::new((**plan).clone()));
                 self.start_current_plan(resume_at);
+                self.restored_stream();
                 true
             }
             Resp::YtHoverPlan { video_id, plan } => {
@@ -1212,24 +1259,10 @@ impl YoutubeState {
                 self.sponsor_segments = segments.clone();
                 false // Let existing handler run too if needed.
             }
-            Resp::Error(msg) => {
+            Resp::Error(_) | Resp::Offline => {
                 self.loading_feed = false;
                 self.notifications_loading = false;
                 self.last_continuation = None;
-                if self.loading_watch {
-                    self.loading_watch = false;
-                    self.error = Some(msg.clone());
-                }
-                false
-            }
-            Resp::Offline => {
-                self.loading_feed = false;
-                self.notifications_loading = false;
-                self.last_continuation = None;
-                if self.loading_watch {
-                    self.loading_watch = false;
-                    self.error = Some("No internet connection".into());
-                }
                 false
             }
             _ => false,
@@ -1239,7 +1272,7 @@ impl YoutubeState {
     /// Adaptive target resolution based on measured network throughput (`cache-speed` in bytes/sec).
     fn auto_target_height(&self) -> u32 {
         let bps = self.last_net_bps;
-        if bps == 0 {
+        let target = if bps == 0 {
             720
         } else if bps >= 3_500_000 {
             1440
@@ -1251,7 +1284,8 @@ impl YoutubeState {
             480
         } else {
             360
-        }
+        };
+        if self.settings.data_saver { target.min(480) } else { target }
     }
 
     fn start_current_plan(&mut self, start_secs: f64) {
@@ -1287,7 +1321,13 @@ impl YoutubeState {
                 .get(self.active_audio_idx)
                 .or(plan.best_audio.as_ref())
                 .map(|a| a.url.as_str());
-            player.load(&vid.url, aud, Some(crate::innertube::UA), start_secs)
+            let local = self.local_short.as_ref().and_then(|media| media.paths(self.active_quality_idx, self.active_audio_idx));
+            if let Some((video, audio)) = local {
+                player.load(&video, audio.as_deref(), None, start_secs)
+            } else {
+                self.local_short = None;
+                player.load(&vid.url, aud, Some(crate::innertube::UA), start_secs)
+            }
         } else if let Some(hls) = &plan.hls_manifest_url {
             player.load(hls, None, Some(crate::innertube::UA), start_secs)
         } else {
@@ -1324,6 +1364,8 @@ mod feed;
 mod miniplayer;
 mod modals;
 mod shorts;
+mod short_cache;
+mod recovery;
 mod watch;
 
 pub use downloads::show_downloads;
@@ -1380,7 +1422,7 @@ fn paint_storyboard_preview(ui: &Ui, spec: &str, hover_sec: f64, duration: f64, 
     let mut parts = spec.split('|');
     let Some(base) = parts.next() else { return };
     // Pick the highest-resolution storyboard level (usually the last one).
-    let Some(level_str) = parts.next_back() else { return };
+    let Some((level, level_str)) = parts.enumerate().filter(|(_, part)| !part.is_empty()).last() else { return };
     let fields: Vec<&str> = level_str.split('#').collect();
     if fields.len() < 8 {
         return;
@@ -1402,14 +1444,14 @@ fn paint_storyboard_preview(ui: &Ui, spec: &str, hover_sec: f64, duration: f64, 
     }
     .min(count.saturating_sub(1));
 
-    let per_sheet = (cols * rows).max(1);
+    let per_sheet = cols.saturating_mul(rows).max(1);
     let sheet = frame_idx / per_sheet;
     let in_sheet = frame_idx % per_sheet;
     let col = in_sheet % cols;
     let row = in_sheet / cols;
 
     let sheet_name = name_tpl.replace("$M", &sheet.to_string());
-    let base_url = base.replace("$L", "2").replace("$N", &sheet_name);
+    let base_url = base.replace("$L", &level.to_string()).replace("$N", &sheet_name);
     let sep = if base_url.contains('?') { '&' } else { '?' };
     let url = format!("{base_url}{sep}sigh={sigh}");
 

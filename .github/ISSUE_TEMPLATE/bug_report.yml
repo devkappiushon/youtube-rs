@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Please [search the open issues](https://github.com/grapedjuice/ytm-rs/issues) first, and make the title say what goes wrong ("Songs stop after a minute when signed in", not "Playback broken").
+        Thanks for reporting. Please [search the open issues](https://github.com/manish0467/youtube-rs/issues) first, and make the title say what goes wrong ("Songs stop after a minute when signed in", not "Playback broken").
   - type: textarea
     id: what
     attributes:
@@ -27,9 +27,9 @@ body:
   - type: input
     id: version
     attributes:
-      label: ytm-rs version
+      label: youtube-rs version
       description: Under Settings › About, where Copy copies it. Please check it still happens on the latest release.
-      placeholder: "0.2.34"
+      placeholder: "0.5.0-beta.4"
     validations:
       required: true
   - type: dropdown
@@ -37,8 +37,12 @@ body:
     attributes:
       label: How it's installed
       options:
-        - Installer (Windows setup, macOS dmg, Linux install.sh, .deb or .rpm)
-        - Portable
+        - Windows installer
+        - Windows portable ZIP
+        - macOS DMG or ZIP
+        - Linux AppImage
+        - Linux DEB
+        - Linux tarball
         - Built from source
         - Other (say which below)
     validations:
@@ -67,13 +71,13 @@ body:
     attributes:
       label: Log
       description: |
-        Paste the part of `ytm-rs.log` from around when it happened. If you've restarted the app since, it's in `ytm-rs.prev.log` instead. Have a look through it before posting and take out anything you'd rather keep private.
+        Paste the part of `youtube-rs.log` from around when it happened. If you've restarted the app since, it's in `youtube-rs.prev.log` instead. Remove cookies, email addresses, tokens, private URLs and personal paths before posting.
 
-        Settings › About › Log files › Open opens the folder they're in. In versions without it:
+        Settings › About › Log files › Open opens the folder they're in. Older installations may still use a ytm-rs folder. Default locations include
 
-        - Windows: `%APPDATA%\ytm-rs\data`
-        - macOS: `~/Library/Application Support/ytm-rs`
-        - Linux: `~/.local/share/ytm-rs`
+        - Windows: `%APPDATA%\youtube-rs\data`
+        - macOS: `~/Library/Application Support/youtube-rs`
+        - Linux: `~/.local/share/youtube-rs`
         - Portable: the `data` folder beside the app
       render: text
   - type: textarea

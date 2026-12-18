@@ -916,6 +916,7 @@ impl App {
             | Resp::YtComments { .. }
             | Resp::YtCommentReplies { .. }
             | Resp::YtPlaybackPlan(_)
+            | Resp::YtPlaybackFailed(_)
             | Resp::YtHoverPlan { .. }
             | Resp::YtChannel { .. }
             | Resp::YtSubscribed { .. }

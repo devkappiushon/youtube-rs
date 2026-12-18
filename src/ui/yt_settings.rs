@@ -81,6 +81,7 @@ impl DownloadQuality {
 #[serde(default)]
 pub struct YtSettings {
     // Time management
+    pub data_saver: bool,
     pub shorts_limit_enabled: bool,
     /// Daily Shorts feed limit in minutes (`0`, `15`, `30`, `45`, `60`, `120`).
     pub shorts_limit_mins: u32,
@@ -122,6 +123,7 @@ pub struct YtSettings {
 impl Default for YtSettings {
     fn default() -> Self {
         Self {
+            data_saver: false,
             shorts_limit_enabled: false,
             shorts_limit_mins: 60,
             notif_desktop: false,
@@ -708,6 +710,12 @@ fn show_playback_tab(app: &mut App, ui: &mut Ui) -> bool {
                 "Replace clickbait video titles with community-sourced accurate titles on Watch",
                 &mut app.yt.settings.dearrow,
             );
+            dirty |= toggle_setting_row(
+                ui,
+                crate::tr!("yt-data-saver"),
+                crate::tr!("yt-data-saver-note"),
+                &mut app.yt.settings.data_saver,
+            );
             if toggle_setting_row(
                 ui,
                 "Hardware video decoding",
@@ -893,7 +901,7 @@ fn show_privacy_tab(app: &mut App, ui: &mut Ui) -> bool {
             .on_hover_cursor(egui::CursorIcon::PointingHand)
             .clicked()
         {
-            app.yt.watch_progress.clear();
+            app.yt.clear_resume();
             let _ = std::fs::remove_file(crate::data_dir().join("yt-seen-home.json"));
             app.yt.saved_toast = Some("Cleared local YouTube cache".into());
         }

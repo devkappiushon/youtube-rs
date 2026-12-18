@@ -20,6 +20,10 @@
 
 ---
 
+## Install and get help
+
+[Download a release](https://github.com/manish0467/youtube-rs/releases) · [Install, verify or troubleshoot](docs/distribution.md) · [Changes and known issues](CHANGELOG.md) · [Build a local package](docs/releasing.md)
+
 ## Benchmarks (RAM & Processes)
 
 Most desktop YouTube clients wrap the full web app in Electron or a browser tab. `youtube-rs` renders natively with `egui` + `libmpv` in a single process:

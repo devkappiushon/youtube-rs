@@ -5,7 +5,7 @@
 !include "FileFunc.nsh"
 
 !ifndef VERSION
-  !define VERSION "0.5.0-beta.1"
+  !error "Pass the Cargo package version with /DVERSION"
 !endif
 !ifndef STAGE_DIR
   !define STAGE_DIR "..\..\dist\stage"
@@ -40,7 +40,9 @@ Section "youtube-rs (required)" SecMain
   SetOutPath "$INSTDIR"
   File "${STAGE_DIR}\youtube-rs.exe"
   File "${STAGE_DIR}\libmpv-2.dll"
-  File /nonfatal "..\..\LICENSE"
+  File "${STAGE_DIR}\LICENSE"
+  File "${STAGE_DIR}\THIRD_PARTY.md"
+  File "${STAGE_DIR}\THIRD_PARTY.txt"
 
   WriteRegStr HKCU "Software\youtube-rs" "InstallDir" "$INSTDIR"
 
@@ -75,6 +77,8 @@ Section "Uninstall"
   Delete "$INSTDIR\youtube-rs.exe"
   Delete "$INSTDIR\libmpv-2.dll"
   Delete "$INSTDIR\LICENSE"
+  Delete "$INSTDIR\THIRD_PARTY.md"
+  Delete "$INSTDIR\THIRD_PARTY.txt"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\youtube-rs"

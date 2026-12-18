@@ -1,6 +1,7 @@
 name: CI (Linux, Windows, macOS)
 
 on:
+  workflow_call:
   pull_request:
     paths-ignore: [README.md, docs/readme/**]
   push:
@@ -51,37 +52,11 @@ jobs:
         shell: pwsh
         run: |
           choco install nasm -y
-          $mpvDir = Join-Path $env:RUNNER_TEMP "libmpv"
-          New-Item -ItemType Directory -Force -Path $mpvDir | Out-Null
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d+.*\.7z$' } | Select-Object -First 1
-          if (-not $asset) { throw "Could not find mpv-dev-x86_64 .7z asset in latest release" }
-          $archive = Join-Path $mpvDir $asset.name
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
-          7z x $archive "-o$mpvDir" -y | Out-Null
-          # Generate MSVC import library mpv.lib directly from libmpv-2.dll's export table
-          $dll = Get-ChildItem -Path $mpvDir -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
-          if (-not $dll) { throw "Could not locate libmpv-2.dll in $mpvDir" }
-          if ($dll.DirectoryName -ne $mpvDir) { Copy-Item $dll.FullName (Join-Path $mpvDir "libmpv-2.dll") -Force }
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $vcBin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Recurse -Filter "lib.exe" |
-            Where-Object { $_.FullName -match 'Hostx64\\x64\\lib\.exe$' } |
-            Select-Object -First 1 | ForEach-Object { $_.DirectoryName }
-          if (-not $vcBin) { throw "Could not locate MSVC Hostx64\x64 tools" }
-          $exports = & "$vcBin\dumpbin.exe" /exports "$mpvDir\libmpv-2.dll" |
-            ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(mpv_\w+)') { $Matches[1] } }
-          if ($exports.Count -lt 10) { throw "Expected mpv_* exports from libmpv-2.dll, found $($exports.Count)" }
-          $defPath = Join-Path $mpvDir "mpv.def"
-          @("LIBRARY libmpv-2.dll", "EXPORTS") + $exports | Set-Content -Path $defPath -Encoding ASCII
-          & "$vcBin\lib.exe" "/def:$defPath" "/out:$mpvDir\mpv.lib" "/machine:x64"
-          if ($LASTEXITCODE -ne 0) { throw "lib.exe failed with exit code $LASTEXITCODE" }
-          Write-Host "Generated mpv.lib with $($exports.Count) mpv_* exports"
-          echo "MPV_LIB_DIR=$mpvDir" >> $env:GITHUB_ENV
-          echo "$mpvDir" >> $env:GITHUB_PATH
+          if ($LASTEXITCODE -ne 0) { throw "Build tools installation failed" }
+          ./packaging/windows/prepare-sdk.ps1
 
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: Unit Tests
-        run: cargo test --locked -- innertube::tests player::tests yt::tests ytmapi::tests
+        run: cargo test --locked

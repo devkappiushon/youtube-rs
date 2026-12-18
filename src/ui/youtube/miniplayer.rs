@@ -297,6 +297,7 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
 
 /// `crate::MIN_SIZE`), removes window decorations, and restores everything cleanly on exit.
 pub fn toggle_os_pip(ctx: &egui::Context, state: &mut YoutubeState) {
+    state.reset_overlay();
     state.os_pip = !state.os_pip;
     if state.os_pip {
         state.pre_pip_size = Some(ctx.content_rect().size());

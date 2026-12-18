@@ -8,13 +8,47 @@ on:
       tag:
         description: 'Release tag (e.g. v0.5.0-beta.1)'
         required: true
-        default: 'v0.5.0-beta.1'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: release-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
+  checks:
+    uses: ./.github/workflows/tests.yml
+    permissions:
+      contents: read
+  version:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Match the release tag to the checked-out version
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          VERSION=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml","rb"))["package"]["version"])')
+          test "$TAG" = "v$VERSION"
+          # Manual runs must never attach binaries to a tag from another commit.
+          if git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null; then
+            git fetch --no-tags origin "refs/tags/$TAG"
+            test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
+          else
+            result=$?
+            test "$result" = 2
+          fi
+      - name: Audit locked dependencies
+        run: |
+          cargo install cargo-audit --locked --version 0.22.2
+          cargo audit
+
   build-linux:
+    needs: [version, checks]
     name: Build Linux (AppImage, deb, tar.gz)
     runs-on: ubuntu-24.04
     steps:
@@ -29,22 +63,19 @@ jobs:
             libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm libfuse2t64
       - name: Build release
         run: cargo build --release --locked
+      - name: Collect third-party notices
+        run: python3 packaging/notices.py
       - name: Package tar.gz, .deb, and .AppImage
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
-          mkdir -p dist/youtube-rs-linux-x86_64
-          cp target/release/youtube-rs dist/youtube-rs-linux-x86_64/
-          cp packaging/linux/youtube-rs.desktop dist/youtube-rs-linux-x86_64/
-          cp packaging/linux/com.manish0467.youtube-rs.metainfo.xml dist/youtube-rs-linux-x86_64/
-          cp assets/icon/icon.png dist/youtube-rs-linux-x86_64/youtube-rs.png
-          cp LICENSE dist/youtube-rs-linux-x86_64/ 2>/dev/null || true
-          tar -C dist -czf youtube-rs-linux-x86_64.tar.gz youtube-rs-linux-x86_64
-
+          bash packaging/linux/make-tar.sh
           bash packaging/linux/make-deb.sh "$VER"
           bash packaging/linux/make-appimage.sh
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
+          if-no-files-found: error
           name: youtube-rs-linux-x86_64
           path: |
             youtube-rs-linux-x86_64.tar.gz
@@ -52,6 +83,7 @@ jobs:
             youtube-rs-linux-x86_64.AppImage
 
   build-windows:
+    needs: [version, checks]
     name: Build Windows (NSIS .exe Installer + Portable ZIP)
     runs-on: windows-latest
     steps:
@@ -62,56 +94,28 @@ jobs:
         shell: pwsh
         run: |
           choco install nasm nsis -y
-          $mpvDir = Join-Path $env:RUNNER_TEMP "libmpv"
-          New-Item -ItemType Directory -Force -Path $mpvDir | Out-Null
-          $release = Invoke-RestMethod -Uri "https://api.github.com/repos/shinchiro/mpv-winbuild-cmake/releases/latest"
-          $asset = $release.assets | Where-Object { $_.name -match '^mpv-dev-x86_64-\d+.*\.7z$' } | Select-Object -First 1
-          $archive = Join-Path $mpvDir $asset.name
-          Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $archive
-          7z x $archive "-o$mpvDir" -y | Out-Null
-          $dll = Get-ChildItem -Path $mpvDir -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
-          if (-not $dll) { throw "Could not locate libmpv-2.dll in $mpvDir" }
-          if ($dll.DirectoryName -ne $mpvDir) { Copy-Item $dll.FullName (Join-Path $mpvDir "libmpv-2.dll") -Force }
-          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-          $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          $vcBin = Get-ChildItem -Path "$vsPath\VC\Tools\MSVC" -Recurse -Filter "lib.exe" |
-            Where-Object { $_.FullName -match 'Hostx64\\x64\\lib\.exe$' } |
-            Select-Object -First 1 | ForEach-Object { $_.DirectoryName }
-          if (-not $vcBin) { throw "Could not locate MSVC Hostx64\x64 tools" }
-          $exports = & "$vcBin\dumpbin.exe" /exports "$mpvDir\libmpv-2.dll" |
-            ForEach-Object { if ($_ -match '^\s+\d+\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+(mpv_\w+)') { $Matches[1] } }
-          if ($exports.Count -lt 10) { throw "Expected mpv_* exports from libmpv-2.dll, found $($exports.Count)" }
-          $defPath = Join-Path $mpvDir "mpv.def"
-          @("LIBRARY libmpv-2.dll", "EXPORTS") + $exports | Set-Content -Path $defPath -Encoding ASCII
-          & "$vcBin\lib.exe" "/def:$defPath" "/out:$mpvDir\mpv.lib" "/machine:x64"
-          if ($LASTEXITCODE -ne 0) { throw "lib.exe failed with exit code $LASTEXITCODE" }
-          echo "MPV_LIB_DIR=$mpvDir" >> $env:GITHUB_ENV
+          if ($LASTEXITCODE -ne 0) { throw "Build tools installation failed" }
+          ./packaging/windows/prepare-sdk.ps1
+
       - name: Build release
         run: cargo build --release --locked
+      - name: Collect third-party notices
+        run: python packaging/notices.py
       - name: Package Portable ZIP + NSIS Installer (.exe)
         shell: pwsh
         run: |
-          $tag = "${{ inputs.tag || github.ref_name }}"
-          $ver = $tag -replace '^v', ''
-          $stage = "dist\stage"
-          New-Item -ItemType Directory -Force -Path $stage | Out-Null
-          Copy-Item "target\release\youtube-rs.exe" $stage
-          Copy-Item "$env:MPV_LIB_DIR\libmpv-2.dll" $stage
-          if (Test-Path "LICENSE") { Copy-Item "LICENSE" $stage }
-          Compress-Archive -Path "$stage\*" -DestinationPath "youtube-rs-windows-x86_64.zip" -Force
-
-          $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
-          if (-not (Test-Path $makensis)) { $makensis = "makensis.exe" }
-          & $makensis "/DVERSION=$ver" "/DSTAGE_DIR=..\..\dist\stage" "packaging\windows\installer.nsi"
-          if ($LASTEXITCODE -ne 0) { throw "makensis failed with exit code $LASTEXITCODE" }
+          ./packaging/windows/package.ps1
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
+          if-no-files-found: error
           name: youtube-rs-windows-x86_64
           path: |
             youtube-rs-setup-x86_64.exe
             youtube-rs-windows-x86_64.zip
 
   build-macos:
+    needs: [version, checks]
     name: Build macOS (Apple Silicon .dmg + .zip)
     runs-on: macos-15
     steps:
@@ -124,19 +128,28 @@ jobs:
           echo "MPV_LIB_DIR=$(brew --prefix mpv)/lib" >> "$GITHUB_ENV"
       - name: Build release
         run: cargo build --release --locked
+      - name: Collect third-party notices
+        run: python3 packaging/notices.py
       - name: Package YouTube.app into .dmg and .zip
         run: |
-          TAG="${{ inputs.tag || github.ref_name }}"
+          TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           bash packaging/macos/make-dmg.sh "$VER"
       - uses: actions/upload-artifact@v4
         with:
+          retention-days: 1
+          if-no-files-found: error
           name: youtube-rs-macos-arm64
           path: |
             youtube-rs-macos-arm64.dmg
             youtube-rs-macos-arm64.zip
 
   publish:
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     name: Publish GitHub Release
     needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-24.04
@@ -145,14 +158,31 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Generate SHA256SUMS
+      - name: Require all seven packages and generate SHA256SUMS
         run: |
           cd artifacts
-          sha256sum * > SHA256SUMS.txt
+          files=(youtube-rs-linux-x86_64.{tar.gz,deb,AppImage}
+                 youtube-rs-setup-x86_64.exe youtube-rs-windows-x86_64.zip
+                 youtube-rs-macos-arm64.{dmg,zip})
+          for file in "${files[@]}"; do test -s "$file"; done
+          test "$(find . -type f | wc -l)" -eq "${#files[@]}"
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+      - name: Attest packages and checksums for public releases
+        if: github.event.repository.private == false
+        uses: actions/attest@v4
+        with:
+          subject-path: artifacts/*
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
-          prerelease: true
+          target_commitish: ${{ github.sha }}
+          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
           generate_release_notes: true
+          fail_on_unmatched_files: true
+          overwrite_files: false
+          body: |
+            [Installation and verification](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/distribution.md) · [Changelog and known issues](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
+            Windows packages are unsigned. The macOS build is ad hoc signed and has no Apple notarization.
           files: artifacts/*

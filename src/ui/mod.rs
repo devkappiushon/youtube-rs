@@ -1199,9 +1199,21 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let mut yt = YoutubeState::default();
+        type Resume = (Option<(String, String)>, Vec<(String, (f64, f64))>, bool);
+        if let Some((scope, entries, paused)) = get("yt_resume")
+            .and_then(|raw| serde_json::from_str::<Resume>(&raw).ok())
+            && scope == offline_playlist_scope
+        {
+            yt.history_paused = paused;
+            for (id, progress) in entries.into_iter().take(250) {
+                yt.resume_order.push_back(id.clone());
+                yt.watch_progress.insert(id, progress);
+            }
+        }
         let mut app = Self {
             backend,
-            yt: YoutubeState::default(),
+            yt,
             yt_repaint_bound: false,
             music_mode: get("music_mode").is_some_and(|v| v == "1"),
             audio,
@@ -2307,7 +2319,10 @@ impl eframe::App for App {
             self.backend.request(Req::YtGuide);
             self.backend.request(Req::YtPlaylists(None));
         }
-        self.yt.tick();
+        self.yt.tick(matches!(self.page, Page::YouTube(YtPage::Shorts)));
+        if !self.music_mode && matches!(self.page, Page::YouTube(YtPage::Shorts | YtPage::Watch(_))) {
+            self.yt.recover_stream(&self.backend, ctx);
+        }
         if let Some(next_id) = self.yt.pending_watch.take() {
             self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(next_id))));
         }
@@ -3107,6 +3122,12 @@ impl eframe::App for App {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         // Where eframe reads it back from, before it sizes the window: the saved size is
         // in points at this zoom. Everything else in egui's memory starts fresh.
+        if self.offline_playlist_scope == self.backend.playlist_cache_scope() {
+            let entries: Vec<_> = self.yt.resume_order.iter()
+                .filter_map(|id| Some((id, self.yt.watch_progress.get(id)?))).collect();
+            let resume = (&self.offline_playlist_scope, entries, self.yt.history_paused);
+            storage.set_string("yt_resume", serde_json::to_string(&resume).unwrap_or_default());
+        }
         storage.set_string("egui", format!("(options:(zoom_factor:{:?}))", self.zoom));
         if std::env::var_os("YTM_MUTE").is_none() {
             storage.set_string("volume", self.audio.own_volume().to_string());
@@ -3283,6 +3304,10 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(player) = &self.yt.player {
+            player.stop();
+        }
+        self.yt.release_shorts();
         self.settle_now();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);

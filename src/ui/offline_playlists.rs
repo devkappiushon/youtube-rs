@@ -99,6 +99,10 @@ impl App {
             self.offline_playlists = Snapshots { login: login.to_owned(), ..Snapshots::default() };
             self.offline_playlists.store(self.backend.data_dir());
         }
+        if self.offline_playlist_scope != scope {
+            self.yt.clear_resume();
+            self.yt.release_shorts();
+        }
         self.offline_playlist_scope = scope;
     }
 

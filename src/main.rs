@@ -6,7 +6,6 @@ mod i18n;
 mod appicon;
 mod autostart;
 mod ffmpeg;
-mod telemetry;
 mod fullscreen;
 mod hls;
 mod proxy;
@@ -435,7 +434,7 @@ fn log_file_path() -> Option<std::path::PathBuf> {
     if cfg!(debug_assertions) {
         return None;
     }
-    Some(data_dir().join("ytm-rs.log"))
+    Some(data_dir().join("youtube-rs.log"))
 }
 
 #[cfg(windows)]
@@ -465,7 +464,7 @@ fn init_logging() {
         }
         // The last run's log too: reopening the app after a problem would otherwise wipe it.
         if std::env::var_os("YTM_LOG").is_none_or(|v| v.is_empty()) {
-            let _ = std::fs::rename(data_dir().join("ytm-rs.log"), data_dir().join("ytm-rs.prev.log"));
+            let _ = std::fs::rename(data_dir().join("youtube-rs.log"), data_dir().join("youtube-rs.prev.log"));
         }
         if let Ok(file) = std::fs::File::create(&path) {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
@@ -736,8 +735,8 @@ mod tests {
     #[test]
     fn startup_error_description_includes_log_path_only_when_present() {
         assert_eq!(startup_error_description("OpenGL 2.0 required", None), "OpenGL 2.0 required");
-        let with_log = startup_error_description("OpenGL 2.0 required", Some(Path::new("/tmp/ytm-rs.log")));
+        let with_log = startup_error_description("OpenGL 2.0 required", Some(Path::new("/tmp/youtube-rs.log")));
         assert!(with_log.contains("OpenGL 2.0 required"));
-        assert!(with_log.contains("/tmp/ytm-rs.log"));
+        assert!(with_log.contains("/tmp/youtube-rs.log"));
     }
 }

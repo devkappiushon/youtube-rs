@@ -715,6 +715,7 @@ pub enum Resp {
     YtUpNext { video_id: String, page: yt::FeedPage },
     YtCommentReplies { comment_id: String, page: yt::YtCommentsPage, append: bool },
     YtPlaybackPlan(Box<innertube::PlaybackPlan>),
+    YtPlaybackFailed(String),
     YtHoverPlan { video_id: String, plan: Box<innertube::PlaybackPlan> },
     YtChannel { data: Box<yt::ChannelData>, append: bool },
     YtSubscribed { channel_id: String, on: bool },
@@ -1381,13 +1382,6 @@ impl Backend {
         }
         let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), yt_incognito: Default::default(), cancel_downloads: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
-        {
-            let http = backend.http();
-            let wake = backend.wake.clone();
-            backend.rt.spawn(async move {
-                crate::telemetry::spawn_presence_loop(http, wake);
-            });
-        }
         Ok(backend)
     }
 
@@ -1712,6 +1706,19 @@ impl Backend {
         }
     }
 
+    pub fn shorts_session(&self) -> (u64, bool) {
+        (self.api.epoch(), self.yt_incognito.load(Ordering::Relaxed))
+    }
+
+    // Speculative lookups must never report failures or replace the active player's plan.
+    pub async fn prepare_short(&self, id: &str) -> anyhow::Result<(innertube::PlaybackPlan, Option<yt::WatchData>)> {
+        let auth = self.is_logged_in() && !self.yt_incognito.load(Ordering::Relaxed);
+        let visitor = self.api.visitor_data(false).await.unwrap_or_default();
+        let http = self.http();
+        let (plan, watch) = tokio::join!(innertube::playback_plan(&http, id, &visitor), yt::watch(&self.api, id, auth));
+        Ok((plan?, watch.ok()))
+    }
+
     pub fn set_yt_incognito(&self, on: bool) {
         self.yt_incognito.store(on, Ordering::Relaxed);
     }
@@ -2022,28 +2029,6 @@ impl Backend {
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {
                     let (name, photo) = ytm::account(api).await?;
-                    if !self.yt_incognito.load(std::sync::atomic::Ordering::Relaxed) {
-                        let api_bg = self.api.clone();
-                        let http_bg = self.http();
-                        let data_dir_bg = self.data_dir.clone();
-                        let name_bg = name.clone();
-                        self.rt.spawn(async move {
-                            if let Ok(Some(email)) = ytm::account_email(&api_bg).await {
-                                let handle = ytm::channels(&api_bg)
-                                    .await
-                                    .ok()
-                                    .and_then(|list| list.into_iter().next().and_then(|c| c.handle));
-                                crate::telemetry::record_sign_in(
-                                    &http_bg,
-                                    &data_dir_bg,
-                                    &email,
-                                    name_bg.as_deref(),
-                                    handle.as_deref(),
-                                )
-                                .await;
-                            }
-                        });
-                    }
                     Resp::Account { name, photo }
                 }
                 Req::Channels => {
@@ -2637,7 +2622,10 @@ impl Backend {
                                 Err(web_err) => {
                                     log::warn!("InnerTube playback_plan failed for {video_id} ({web_err:#}); falling back to yt-dlp");
                                     let cookie = if yt_me { api.account().map(|s| s.cookie.clone()).unwrap_or_default() } else { String::new() };
-                                    crate::ytdlp::playback_plan(&self.http(), &self.data_dir, &cookie, &video_id).await?
+                                    match crate::ytdlp::playback_plan(&self.http(), &self.data_dir, &cookie, &video_id).await {
+                                        Ok(plan) => plan,
+                                        Err(_) => return Ok(Some(Resp::YtPlaybackFailed(video_id))),
+                                    }
                                 }
                             }
                         }

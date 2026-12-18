@@ -1133,7 +1133,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::SPARKLES, 18.0, theme::text());
             if a > 0.0 {
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
-                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("ytm-rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
+                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("youtube-rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
             }
             if resp.clicked() && available {
                 app.notes_dialog = Some(super::notes::NotesDialog { version: v.clone(), ready: true });
@@ -2022,21 +2022,6 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                             app.backend.request(crate::backend::Req::YtHome(None));
                         }
                     }
-                }
-            }
-            if !app.music_mode {
-                let live_users = crate::telemetry::online_users();
-                if live_users > 0 {
-                    ui.add_space(6.0);
-                    let lbl = format!("{live_users} online");
-                    let g = ui.painter().layout_no_wrap(lbl, egui::FontId::proportional(11.5), Color32::from_gray(220));
-                    let pill_w = g.size().x + 26.0;
-                    let (pr, presp) = ui.allocate_exact_size(vec2(pill_w, 28.0), Sense::hover());
-                    ui.painter().rect_filled(pr, egui::CornerRadius::same(14), Color32::from_white_alpha(14));
-                    ui.painter().rect_stroke(pr, egui::CornerRadius::same(14), egui::Stroke::new(1.0, Color32::from_white_alpha(20)), egui::StrokeKind::Inside);
-                    ui.painter().circle_filled(pos2(pr.left() + 11.0, pr.center().y), 3.5, Color32::from_rgb(52, 211, 153));
-                    ui.painter().galley(pos2(pr.left() + 19.0, pr.center().y - g.size().y * 0.5), g, Color32::from_gray(225));
-                    presp.on_hover_text("People currently using youtube-rs live");
                 }
             }
             if app.loading {

@@ -267,6 +267,7 @@ pub struct PlayerStatus {
     pub active: bool,
     pub paused: bool,
     pub buffering: bool,
+    pub idle: bool,
     pub eof: bool,
     pub position: f64,
     pub duration: f64,
@@ -284,6 +285,7 @@ impl Default for PlayerStatus {
             active: false,
             paused: true,
             buffering: false,
+            idle: false,
             eof: false,
             position: 0.0,
             duration: 0.0,
@@ -626,6 +628,7 @@ impl VideoPlayer {
         PlayerStatus {
             active: true,
             paused: Self::get_flag(h, "pause").unwrap_or(false),
+            idle: Self::get_flag(h, "idle-active").unwrap_or(false),
             buffering: Self::get_flag(h, "paused-for-cache").unwrap_or(false),
             eof: Self::get_flag(h, "eof-reached").unwrap_or(false),
             position: Self::get_double(h, "time-pos").unwrap_or(0.0).max(0.0),

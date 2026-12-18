@@ -1,18 +1,9 @@
-# Code signing policy
+# Release verification
 
-Windows releases are built from this repository by [GitHub Actions](.github/workflows/release.yml); nothing is built or signed on a personal machine.
+The youtube-rs release workflow produces unsigned Windows packages and ad hoc signed macOS bundles. Apple has not notarized these builds. No third-party signing sponsorship is claimed. An operating system may warn about an unknown publisher or block a launch.
 
-Free code signing provided by [SignPath.io](https://about.signpath.io), certificate by [SignPath Foundation](https://signpath.org).
+[Release downloads](https://github.com/manish0467/youtube-rs/releases) include a SHA-256 manifest. A matching hash detects corruption. Anyone able to replace both the package and the manifest could also change that hash.
 
-What is signed: the Windows app (`ytm-rs.exe`) and its installer, for x64 and ARM64, in tagged releases only. Nightly builds are not signed.
+For public repositories, the workflow requests [GitHub build attestations](https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations) for each file. The private workflow skips this step. A maintainer can optionally sign a local manifest using an existing GPG key. Verify the key fingerprint through a separate trusted channel.
 
-## Team
-
-- Committers and reviewers: [grapedjuice](https://github.com/grapedjuice)
-- Approvers: [grapedjuice](https://github.com/grapedjuice)
-
-Everyone on the team uses multi-factor authentication on GitHub and SignPath.
-
-## Privacy
-
-See [PRIVACY.md](PRIVACY.md).
+See [installation and verification](docs/distribution.md) and [privacy](PRIVACY.md).

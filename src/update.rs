@@ -1,6 +1,6 @@
 //! Automatic updates from GitHub releases.
 //!
-//! The installed app (Inno Setup, per-user) checks the latest release at startup and
+//! The installed app (NSIS, per-user) checks the latest release at startup and
 //! every few hours, downloads a newer installer in the background, and runs it
 //! silently when the app closes, or right away when the user picks "Restart to
 //! update". The portable build (a `portable.txt` beside the exe) downloads the new
@@ -8,8 +8,8 @@
 //! put in place by `install.sh` (an `install.txt` beside the binary) downloads the new
 //! tarball and renames the new binary over itself as it closes. On macOS, the copy
 //! installed from the disk image downloads the new one and puts the app from it in
-//! place of its own as it closes. A copy from the Linux .deb (a `deb.txt` beside the
-//! binary, in /usr/lib/ytm-rs) can't replace itself: it only says a new version is out
+//! place of its own as it closes. A copy from the Linux .deb (a `deb.txt` in
+//! /usr/share/youtube-rs) can't replace itself: it only says a new version is out
 //! ([`State::Available`]), and the new .deb installs over it. The Arch package (a
 //! `pacman.txt` there instead) and the .rpm (an `rpm.txt`) do the same with the new
 //! package. The AppImage (an
@@ -82,7 +82,7 @@ pub enum State {
     Checking,
     UpToDate,
     Downloading { version: String, percent: u8 },
-    /// `installer` is the setup exe, or for the portable build the new ytm-rs.exe.
+    /// `installer` is the setup exe, or for the portable build the new youtube-rs.exe.
     Ready { version: String, installer: PathBuf },
     /// A newer version is out, for a copy that can't install it itself (the .deb, the
     /// Arch package, the .rpm, a Flatpak): `url` is its package (for a Flatpak, the release's page,
@@ -156,7 +156,7 @@ pub fn installed() -> bool {
     if appimage_file().is_some() {
         return true;
     }
-    let marker = if cfg!(windows) { "unins000.exe" } else { "install.txt" };
+    let marker = if cfg!(windows) { "Uninstall.exe" } else { "install.txt" };
     exe.parent().is_some_and(|d| d.join(marker).exists())
 }
 
@@ -164,7 +164,7 @@ pub fn installed() -> bool {
 /// the binary. Apt owns it, so it never replaces itself.
 pub fn deb() -> bool {
     static DEB: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *DEB.get_or_init(|| cfg!(target_os = "linux") && std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("deb.txt").exists())).unwrap_or(false))
+    *DEB.get_or_init(|| cfg!(target_os = "linux") && std::env::current_exe().is_ok_and(|e| e == Path::new("/usr/bin/youtube-rs") && Path::new("/usr/share/youtube-rs/deb.txt").exists()))
 }
 
 /// Whether this copy was installed from the Arch package, which marks it with
@@ -258,7 +258,7 @@ pub fn package_step() -> &'static str {
 
 /// On Linux, another copy installed the other way (one from install.sh beside the
 /// .deb's, the Arch package's or the .rpm's, or the other way round), which would otherwise be left
-/// behind: the menu and the `ytm-rs` command open the install.sh one. What it's from,
+/// behind: the menu and the `youtube-rs` command open the install.sh one. What it's from,
 /// and the command that removes it.
 pub fn other_copy() -> Option<(&'static str, &'static str)> {
     // An AppImage is a file of its own, beside whatever else is installed.
@@ -267,23 +267,16 @@ pub fn other_copy() -> Option<(&'static str, &'static str)> {
     }
     let home = std::env::var_os("HOME").map(PathBuf::from)?;
     if packaged() {
-        home.join(".local/lib/ytm-rs/install.txt").exists().then_some(("install.sh", "~/.local/lib/ytm-rs/install.sh --uninstall"))
+        home.join(".local/lib/youtube-rs/install.txt").exists().then_some(("install.sh", "~/.local/lib/youtube-rs/install.sh --uninstall"))
     } else if !installed() {
         None
-    } else if Path::new("/usr/lib/ytm-rs/deb.txt").exists() {
-        Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove ytm-rs"))
+    } else if Path::new("/usr/share/youtube-rs/deb.txt").exists() {
+        Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove youtube-rs"))
     } else if Path::new("/usr/lib/ytm-rs/pacman.txt").exists() {
         Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R ytm-rs"))
     } else {
         Path::new("/usr/lib/ytm-rs/rpm.txt").exists().then(|| (crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ytm-rs"))
     }
-}
-
-/// A version as the .deb's file name has it: a nightly (`0.4.1-nightly.20261126`) as
-/// `0.4.1+nightly.20261126`, the name copies before 0.4.1 look for. Inside, linux/deb.sh
-/// gives the package `0.4.1~nightly.20261126`, which dpkg puts before 0.4.1.
-pub fn deb_version(version: &str) -> String {
-    version.replacen(NIGHTLY, "+nightly.", 1)
 }
 
 /// The Arch package's file, as linux/arch.sh names it: a nightly
@@ -300,7 +293,7 @@ fn rpm_package(version: &str, arch: &str) -> String {
     format!("ytm-rs-{}-1.{arch}.rpm", version.replace('-', "."))
 }
 
-/// The `.app` bundle a binary is in (`X.app/Contents/MacOS/ytm-rs`).
+/// The `.app` bundle a binary is in (`X.app/Contents/MacOS/youtube-rs`).
 pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app"))
 }
@@ -315,24 +308,18 @@ fn asset_name(version: &str) -> String {
     if cfg!(target_os = "linux") && rpm() {
         return rpm_package(version, arch);
     }
-    if cfg!(target_os = "linux") && appimage() {
-        return format!("ytm-rs-{version}-linux-{arch}.AppImage");
+    match std::env::consts::OS {
+        "linux" if appimage() => format!("youtube-rs-linux-{arch}.AppImage"),
+        "linux" if deb() => format!("youtube-rs-linux-{arch}.deb"),
+        "linux" => format!("youtube-rs-linux-{arch}.tar.gz"),
+        "macos" => {
+            let arch = if arch == "aarch64" { "arm64" } else { arch };
+            let ext = if portable { "zip" } else { "dmg" };
+            format!("youtube-rs-macos-{arch}.{ext}")
+        }
+        "windows" if portable => format!("youtube-rs-windows-{arch}.zip"),
+        _ => format!("youtube-rs-setup-{arch}.exe"),
     }
-    if cfg!(target_os = "linux") && deb() {
-        let arch = if arch == "x86_64" { "amd64" } else if arch == "aarch64" { "arm64" } else { arch };
-        return format!("ytm-rs_{}_{arch}.deb", deb_version(version));
-    }
-    if cfg!(target_os = "linux") {
-        let kind = if portable { "portable-" } else { "" };
-        return format!("ytm-rs-{kind}{version}-linux-{arch}.tar.gz");
-    }
-    // ARM64 Windows builds have their own assets; x64 keeps the original names.
-    let (suffix, setup) = if cfg!(target_os = "macos") {
-        (format!("-macos-{arch}"), "dmg")
-    } else {
-        (if cfg!(target_arch = "aarch64") { "-arm64" } else { "" }.to_owned(), "exe")
-    };
-    if portable { format!("ytm-rs-portable-{version}{suffix}.zip") } else { format!("ytm-rs-setup-{version}{suffix}.{setup}") }
 }
 
 /// The portable build's folder: the download ships a `portable.txt` beside the exe
@@ -433,27 +420,22 @@ fn wait_for_exit(pid: u32) {
 
 /// The staged helper: when this process was started as one, apply the update and
 /// return true (the caller exits). Arguments: the old process's id, the installer, the
-/// folder to install to, `/ALLUSERS` or `/CURRENTUSER`, and `1` to start the app after.
+/// folder to install to, and `1` to start the app after.
 pub fn apply_main() -> bool {
     let args: Vec<OsString> = std::env::args_os().skip(1).collect();
     if args.first().is_none_or(|a| a != APPLY_FLAG) {
         return false;
     }
     #[cfg(windows)]
-    if let [pid, installer, dir, scope, relaunch] = &args[1..] {
+    if let [pid, installer, dir, relaunch] = &args[1..] {
         wait_for_exit(pid.to_str().and_then(|p| p.parse().ok()).unwrap_or(0));
         let installer = Path::new(installer);
         let updates = installer.parent().unwrap_or(Path::new("."));
-        let arg = |name: &str, value: &std::ffi::OsStr| {
-            let mut a = OsString::from(name);
-            a.push(value);
-            a
-        };
-        let status = Command::new(installer)
-            .args(["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
-            .arg(scope)
-            .arg(arg("/DIR=", dir.as_os_str()))
-            .arg(arg("/LOG=", updates.join("install.log").as_os_str()))
+        // NSIS requires /D to be the final argument, unquoted even for paths with spaces.
+        use std::os::windows::process::CommandExt;
+        let mut destination = OsString::from("/D=");
+        destination.push(dir);
+        let status = Command::new(installer).arg("/S").raw_arg(destination)
             .status();
         // The next launch logs it (this process has no log of its own).
         let failed = match status {
@@ -464,9 +446,9 @@ pub fn apply_main() -> bool {
         if let Some(why) = failed {
             let _ = std::fs::write(updates.join(FAILED), why);
         }
-        // Even after a failure: the installer rolls back, so the old version is still there.
+        // Relaunch if an executable is still available after the installer exits.
         // After this helper exits, so the next launch can delete it.
-        let exe = Path::new(dir).join("ytm-rs.exe");
+        let exe = Path::new(dir).join("youtube-rs.exe");
         if relaunch == "1" && exe.exists() {
             start_after_exit(&exe);
         }
@@ -505,8 +487,12 @@ pub fn newer(a: &str, b: &str) -> bool {
     };
     let parse = |v: &str| {
         let v = v.trim_start_matches('v');
-        match v.split_once(NIGHTLY) {
-            Some((b, build)) => (base(b), Some(nums(build))),
+        match v.split_once('-') {
+            Some((b, suffix)) => {
+                let (channel, build) = suffix.split_once('.').unwrap_or((suffix, "0"));
+                let rank = match channel { "rc" => 2, "beta" => 1, _ => 0 };
+                (base(b), Some([vec![rank], nums(build)].concat()))
+            }
             None => (base(v), None),
         }
     };
@@ -526,13 +512,25 @@ pub fn newer(a: &str, b: &str) -> bool {
 
 /// The release to update to from what the feed returned: a single release, or the
 /// list of them, from which the newest stable one, or on the nightly channel the newest
-/// stable or nightly one. Other prereleases (test builds) are never picked.
+/// stable or nightly one. Beta and RC builds also follow preview releases.
 fn pick_release(feed: serde_json::Value, nightly: bool) -> Option<serde_json::Value> {
-    let serde_json::Value::Array(list) = feed else { return Some(feed) };
+    let current = current_version();
+    let preview = current.contains("-beta.") || current.contains("-rc.");
+    let list = match feed { serde_json::Value::Array(list) => list, one => vec![one] };
     let tag = |r: &serde_json::Value| r["tag_name"].as_str().unwrap_or_default().to_owned();
     list.into_iter()
         .filter(|r| !r["draft"].as_bool().unwrap_or(false))
-        .filter(|r| if r["prerelease"].as_bool().unwrap_or(false) { nightly && is_nightly(&tag(r)) } else { true })
+        .filter(|r| {
+            let name = tag(r);
+            let Some(version) = name.strip_prefix('v') else { return false };
+            let numeric = |v: &str| !v.is_empty() && v.split('.').all(|n| n.parse::<u64>().is_ok());
+            match version.split_once('-') {
+                None => numeric(version) && !r["prerelease"].as_bool().unwrap_or(false),
+                Some((base, suffix)) => numeric(base) && suffix.split_once('.').is_some_and(|(kind, n)| {
+                    numeric(n) && ((nightly && kind == "nightly") || (preview && matches!(kind, "beta" | "rc")))
+                }),
+            }
+        })
         .reduce(|best, r| if newer(&tag(&r), &tag(&best)) { r } else { best })
 }
 
@@ -618,7 +616,7 @@ impl Updater {
         None
     }
 
-    /// How many times ytm-rs has been downloaded: every release asset's GitHub download
+    /// How many times youtube-rs has been downloaded: every release asset's GitHub download
     /// count added up (installers, plus the copies the updater fetched). Fetched in the
     /// background the first time it's asked for; `None` until it arrives.
     pub fn downloads(&self) -> Option<u64> {
@@ -717,11 +715,10 @@ impl Updater {
         }
         let portable = portable_dir().is_some();
         let want = asset_name(&version);
-        // A release published before its installer was built: nothing to install
-        // yet, so this isn't an error. The next check picks it up.
+        // Offer the release page when this platform has no matching package.
         let Some(asset) = release["assets"].as_array().and_then(|a| a.iter().find(|x| x["name"] == want.as_str())) else {
             log::info!("update: release {tag} has no {want} yet");
-            return Ok(State::UpToDate);
+            return Ok(State::Available { version, url: format!("{RELEASES}/tag/{tag}") });
         };
         let url = asset["browser_download_url"].as_str().ok_or_else(|| anyhow::anyhow!("asset has no URL"))?;
         if packaged() {
@@ -730,7 +727,7 @@ impl Updater {
         }
         let size = asset["size"].as_u64().unwrap_or(0);
         std::fs::create_dir_all(&self.dir)?;
-        let path = self.dir.join(&want);
+        let path = self.dir.join(format!("{version}-{want}"));
         if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(size) || size == 0 {
             log::info!("update: downloading {version} ({size} bytes)");
             self.set(State::Downloading { version: version.clone(), percent: 0 });
@@ -766,7 +763,7 @@ impl Updater {
                     anyhow::bail!("{want}'s SHA-256 is {got}, not {sum}");
                 }
             }
-            None => log::warn!("update: release {tag} gives no SHA-256 for {want}, so it isn't checked"),
+            None => return Ok(State::Available { version, url: format!("{RELEASES}/tag/{tag}") }),
         }
         // Old downloads are no longer needed.
         if let Ok(rd) = std::fs::read_dir(&self.dir) {
@@ -777,7 +774,7 @@ impl Updater {
                 }
             }
         }
-        let unpacked = self.dir.join(format!("ytm-rs-{version}"));
+        let unpacked = self.dir.join(format!("youtube-rs-{version}"));
         let ready = if cfg!(target_os = "macos") && !portable {
             open_dmg(&path, &unpacked)?
         } else if appimage_file().is_some() {
@@ -820,54 +817,24 @@ impl Updater {
         if portable_dir().is_some() {
             return swap_exe(installer, exe, relaunch);
         }
-        // Update the copy that's running, where it is (an all-users install asks for
-        // admin rights).
         let Some(dir) = exe.parent() else { return false };
-        let scope = if all_users(dir) { "/ALLUSERS" } else { "/CURRENTUSER" };
         // A copy of this exe runs it, as this one can't be replaced while it runs.
         let helper = self.dir.join(HELPER);
         let mut cmd = Command::new(&helper);
-        cmd.arg(APPLY_FLAG).arg(std::process::id().to_string()).arg(installer).arg(dir).arg(scope).arg(if relaunch { "1" } else { "0" });
+        cmd.arg(APPLY_FLAG).arg(std::process::id().to_string()).arg(installer).arg(dir).arg(if relaunch { "1" } else { "0" });
         if std::env::var_os("YTM_UPDATE_DRYRUN").is_some() {
             log::info!("update (dry run): {cmd:?}");
             return true;
         }
         let _ = std::fs::remove_file(&helper);
-        if let Err(e) = std::fs::copy(exe, &helper) {
+        if let Err(e) = std::fs::copy(dir.join("libmpv-2.dll"), self.dir.join("libmpv-2.dll"))
+            .and_then(|_| std::fs::copy(exe, &helper)) {
             log::warn!("update: couldn't stage the updater: {e}");
             return false;
         }
         log::info!("update: installing {}", installer.display());
         spawn(&mut cmd)
     }
-}
-
-/// Whether the copy in `dir` is the all-users install: the installer records where it
-/// put that one under HKLM (else it's under Program Files, where per-user ones aren't).
-#[cfg(windows)]
-fn all_users(dir: &Path) -> bool {
-    use windows::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
-    use windows::core::w;
-    let mut buf = [0u16; 1024];
-    let mut size = std::mem::size_of_val(&buf) as u32;
-    // SAFETY: an out-buffer of the size passed; the strings are static. The key is the
-    // installer's AppId.
-    let read = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            w!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E0B7C4A-2D1F-4C8E-9B3A-7F5D1E2A9C40}_is1"),
-            w!("InstallLocation"),
-            RRF_RT_REG_SZ,
-            None,
-            Some(buf.as_mut_ptr() as *mut _),
-            Some(&mut size),
-        )
-    };
-    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-    let recorded = String::from_utf16_lossy(&buf[..len]);
-    let here = dir.to_string_lossy();
-    let program_files = std::env::var_os("ProgramFiles").map(PathBuf::from);
-    (read.is_ok() && recorded.trim_end_matches('\\').eq_ignore_ascii_case(here.trim_end_matches('\\'))) || program_files.is_some_and(|p| dir.starts_with(p))
 }
 
 /// The portable update: Windows lets a running exe be renamed, so move this one aside
@@ -936,7 +903,7 @@ fn replace_binary(new: &Path, exe: &Path, relaunch: bool) -> bool {
 #[cfg(target_os = "macos")]
 fn replace_bundle(new: &Path, app: &Path, relaunch: bool) -> bool {
     let parent = app.parent().unwrap_or(Path::new("/"));
-    let (tmp, old) = (parent.join(".ytm-rs.app.new"), parent.join(".ytm-rs.app.old"));
+    let (tmp, old) = (parent.join(".YouTube.app.new"), parent.join(".YouTube.app.old"));
     if std::env::var_os("YTM_UPDATE_DRYRUN").is_some() {
         log::info!("update (dry run): {} in place of {}", new.display(), app.display());
         return true;
@@ -964,7 +931,7 @@ fn replace_bundle(new: &Path, app: &Path, relaunch: bool) -> bool {
     let _ = std::fs::remove_dir_all(&old);
     log::info!("update: replaced {}", app.display());
     if relaunch {
-        start_after_exit(&app.join("Contents/MacOS/ytm-rs"));
+        start_after_exit(&app.join("Contents/MacOS/youtube-rs"));
     }
     true
 }
@@ -976,9 +943,9 @@ fn open_dmg(dmg: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     std::fs::create_dir_all(&mnt)?;
     let attached = std::process::Command::new("hdiutil").args(["attach", "-nobrowse", "-readonly", "-noautoopen", "-quiet", "-mountpoint"]).arg(&mnt).arg(dmg).status()?;
     anyhow::ensure!(attached.success(), "couldn't open {}", dmg.display());
-    let copied = std::process::Command::new("ditto").arg(mnt.join("ytm-rs.app")).arg(dir.join("ytm-rs.app")).status();
+    let copied = std::process::Command::new("ditto").arg(mnt.join("YouTube.app")).arg(dir.join("YouTube.app")).status();
     let _ = std::process::Command::new("hdiutil").args(["detach", "-quiet"]).arg(&mnt).status();
-    let exe = dir.join("ytm-rs.app/Contents/MacOS/ytm-rs");
+    let exe = dir.join("YouTube.app/Contents/MacOS/youtube-rs");
     anyhow::ensure!(copied.is_ok_and(|s| s.success()) && exe.exists(), "couldn't copy the app out of {}", dmg.display());
     Ok(exe)
 }
@@ -1004,14 +971,13 @@ fn unzip_exe(zip: &Path, dir: &Path) -> anyhow::Result<PathBuf> {
     }
     let status = cmd.status()?;
     #[cfg(windows)]
-    let exe = dir.join("ytm-rs.exe");
+    let exe = dir.join("youtube-rs.exe");
     // Everything is in one top-level folder: the binary, or on macOS the app bundle.
     #[cfg(not(windows))]
-    let exe = std::fs::read_dir(dir)?
-        .flatten()
-        .flat_map(|e| [e.path().join("ytm-rs"), e.path().join("ytm-rs.app/Contents/MacOS/ytm-rs")])
+    let exe = std::iter::once(dir.join("YouTube.app/Contents/MacOS/youtube-rs"))
+        .chain(std::fs::read_dir(dir)?.flatten().map(|e| e.path().join("youtube-rs")))
         .find(|p| p.is_file())
-        .unwrap_or_else(|| dir.join("ytm-rs"));
+        .unwrap_or_else(|| dir.join("youtube-rs"));
     anyhow::ensure!(status.success() && exe.exists(), "couldn't unpack {}", zip.display());
     Ok(exe)
 }
@@ -1090,12 +1056,12 @@ fn rate_limit_wait(status: reqwest::StatusCode, headers: &reqwest::header::Heade
 }
 
 fn client() -> anyhow::Result<reqwest::Client> {
-    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("ytm-rs/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
+    Ok(crate::proxy::apply(reqwest::Client::builder()).user_agent(concat!("youtube-rs/", env!("CARGO_PKG_VERSION"))).connect_timeout(std::time::Duration::from_secs(10)).read_timeout(std::time::Duration::from_secs(30)).build()?)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_sha256, deb_version, file_sha256, in_flatpak, launch_nightly, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
+    use super::{asset_sha256, file_sha256, in_flatpak, launch_nightly, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
     use reqwest::{StatusCode, header::HeaderMap};
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
@@ -1147,15 +1113,6 @@ name=io.github.grapedjuice.ytm-rs
         std::fs::create_dir(&info).unwrap();
         assert!(!in_flatpak(&info, false));
         std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    /// The .deb's file name, which copies before 0.4.1 look for too (the version in it,
-    /// `~nightly`, is linux/deb.sh's).
-    #[test]
-    fn deb_versions() {
-        assert_eq!(deb_version("0.4.1"), "0.4.1");
-        assert_eq!(deb_version("0.4.1-nightly.20261126"), "0.4.1+nightly.20261126");
-        assert_eq!(deb_version("0.4.1-nightly.20261126.2"), "0.4.1+nightly.20261126.2");
     }
 
     /// The names linux/arch.sh gives its package, which the Arch copy looks for, as do
