@@ -26,7 +26,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             let mut go_next = false;
             let mut go_prev = false;
             let mut toggle_cc = false;
-            let mut toggle_pip = false;
             let mut toggled_play: Option<bool> = None;
             let mut seek_delta: Option<i32> = None;
             let mut vol_osd_set: Option<(u32, bool)> = None;
@@ -121,8 +120,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
                 if shift && i.key_pressed(egui::Key::P) {
                     go_prev = true;
-                } else if i.modifiers.alt && i.key_pressed(egui::Key::P) {
-                    toggle_pip = true;
                 }
             });
             if toggle_cc
@@ -139,9 +136,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     let _ = player.add_subtitle(&c.url, &c.name, &c.lang_code);
                     osd_msg = Some(format!("CC: {}", c.name));
                 }
-            }
-            if toggle_pip {
-                toggle_os_pip(ui.ctx(), state);
             }
             if go_next && let Some(id) = state.next_video_id() {
                 *nav = YtNav::Watch(id);

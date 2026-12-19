@@ -191,7 +191,7 @@ pub enum Req {
     YtUpNext { video_id: String, continuation: String },
     YtCommentReplies { comment_id: String, continuation: String, append: bool },
     YtCommentAction(String),
-    YtPlaybackPlan(String),
+    YtPlaybackPlan { video_id: String, alternate: bool },
     YtHoverPlan(String),
     YtChannel { id: String, params: Option<String>, continuation: Option<String> },
     YtSubscribe { channel_id: String, on: bool },
@@ -275,7 +275,7 @@ impl Req {
             Req::YtSearch { .. } => "YouTube Search",
             Req::YtNotifications => "Notifications",
             Req::YtLiveChat(_) | Req::YtLiveChatReplay { .. } => "Live chat",
-            Req::YtWatch(_) | Req::YtPlaybackPlan(_) | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtUpNext { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) => "Watch",
+            Req::YtWatch(_) | Req::YtPlaybackPlan { .. } | Req::YtHoverPlan(_) | Req::YtComments { .. } | Req::YtUpNext { .. } | Req::YtCommentReplies { .. } | Req::YtCommentAction(_) => "Watch",
             Req::YtChannel { .. } => "Channel",
             Req::YtSubscribe { .. } => "Subscribe",
             Req::YtRate { .. } => "Rate video",
@@ -2592,9 +2592,9 @@ impl Backend {
                     }
                     return Ok(None);
                 }
-                Req::YtPlaybackPlan(video_id) => {
+                Req::YtPlaybackPlan { video_id, alternate } => {
                     let visitor = api.visitor_data(false).await.unwrap_or_default();
-                    let plan = match innertube::playback_plan(&self.http(), &video_id, &visitor).await {
+                    let plan = match innertube::resolve_playback(&self.http(), &video_id, &visitor, alternate).await {
                         Ok(p) => p,
                         Err(first_err) => {
                             let web_attempt = if yt_me {

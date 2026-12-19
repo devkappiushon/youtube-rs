@@ -300,7 +300,8 @@ pub fn toggle_os_pip(ctx: &egui::Context, state: &mut YoutubeState) {
     state.reset_overlay();
     state.os_pip = !state.os_pip;
     if state.os_pip {
-        state.pre_pip_size = Some(ctx.content_rect().size());
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        state.pre_pip_window = Some((ctx.content_rect().size(), maximized));
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(vec2(240.0, 135.0)));
@@ -312,8 +313,12 @@ pub fn toggle_os_pip(ctx: &egui::Context, state: &mut YoutubeState) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!crate::ui::titlebar::custom()));
         ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(Vec2::INFINITY));
         ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
-        if let Some(sz) = state.pre_pip_size.take() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(sz));
+        if let Some((size, maximized)) = state.pre_pip_window.take() {
+            ctx.send_viewport_cmd(if maximized {
+                egui::ViewportCommand::Maximized(true)
+            } else {
+                egui::ViewportCommand::InnerSize(size)
+            });
         }
     }
 }

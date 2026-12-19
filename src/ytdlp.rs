@@ -332,6 +332,7 @@ fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::inner
 
     let formats = info["formats"].as_array().map(Vec::as_slice).unwrap_or_default();
     let mut combined = None;
+    let mut alternate_videos = Vec::new();
     let mut raw_videos: Vec<VideoFormat> = Vec::new();
     let mut audios: Vec<AudioFormat> = Vec::new();
 
@@ -362,6 +363,9 @@ fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::inner
             if codec == VideoCodec::Avc1 && acodec != "none" && combined.as_ref().is_none_or(|v: &VideoFormat| height > v.height) {
                 combined = Some(video.clone());
             }
+            if codec != VideoCodec::Av01 && acodec == "none" {
+                alternate_videos.push(video.clone());
+            }
             raw_videos.push(video);
         } else if acodec != "none" {
             let opus = acodec.contains("opus");
@@ -389,6 +393,8 @@ fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::inner
     anyhow::ensure!(!videos.is_empty() || hls_manifest_url.is_some(), "yt-dlp returned no playable video formats");
 
     Ok(PlaybackPlan {
+        user_agent: crate::innertube::UA,
+        alternate_videos,
         video_id: video_id.to_owned(),
         title,
         author,

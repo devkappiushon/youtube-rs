@@ -283,11 +283,13 @@ pub fn show_shortcuts_modal(ctx: &egui::Context, state: &mut YoutubeState) {
                         row(&mut cols[1], "Theater mode", &["T"]);
                         row(&mut cols[1], "Fullscreen", &["F"]);
                         row(&mut cols[1], "Miniplayer (PiP)", &["I", "P"]);
-                        row(&mut cols[1], "Always-on-top window", &["Alt + P"]);
+                        row(&mut cols[1], crate::tr!("yt-key-pin"), &["Alt + P"]);
                         row(&mut cols[1], "Next / Prev queue", &["Shift + N", "P"]);
                         row(&mut cols[1], "Back / Forward", &["Alt + ←", "→"]);
                         row(&mut cols[1], "Refresh page", &["Ctrl + R", "F5"]);
-                        row(&mut cols[1], "Toggle sidebar", &["Ctrl + B"]);
+                        let mac = cfg!(target_os = "macos");
+                        row(&mut cols[1], crate::tr!("yt-key-sidebar"), &[if mac { "⌘ + B" } else { "Ctrl + B" }]);
+                        row(&mut cols[1], crate::tr!("yt-key-switch"), &[if mac { "⌘ + Shift + Y" } else { "Ctrl + Shift + Y" }]);
 
                         cols[1].add_space(10.0);
                         section_hdr(&mut cols[1], "SHORTS");

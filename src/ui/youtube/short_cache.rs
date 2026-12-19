@@ -158,6 +158,7 @@ impl Cache {
                             return None;
                         }
                         let index = plan.pick_quality_index(target);
+                        let user_agent = plan.user_agent;
                         let video = plan.videos[index].url.clone();
                         let audio = plan.audios.first().or(plan.best_audio.as_ref()).map(|a| a.url.clone());
                         // Hand ownership to the UI before writing. Even a partial download is
@@ -169,9 +170,9 @@ impl Cache {
                         let _permit = downloads.acquire().await.ok()?;
                         let http = worker.http();
                         let started = Instant::now();
-                        let mut bytes = fetch(&http, &video, &path.join("video"), MAX_BYTES).await.ok()?;
+                        let mut bytes = fetch(&http, user_agent, &video, &path.join("video"), MAX_BYTES).await.ok()?;
                         if let Some(url) = &audio {
-                            bytes += fetch(&http, url, &path.join("audio"), MAX_BYTES - bytes).await.ok()?;
+                            bytes += fetch(&http, user_agent, url, &path.join("audio"), MAX_BYTES - bytes).await.ok()?;
                         }
                         Some((bytes as f64 / started.elapsed().as_secs_f64().max(0.1)) as u64)
                     } => {
@@ -185,10 +186,10 @@ impl Cache {
     }
 }
 
-async fn fetch(http: &reqwest::Client, url: &str, path: &Path, limit: u64) -> anyhow::Result<u64> {
+async fn fetch(http: &reqwest::Client, user_agent: &str, url: &str, path: &Path, limit: u64) -> anyhow::Result<u64> {
     let mut response = http
         .get(url)
-        .header(reqwest::header::USER_AGENT, crate::innertube::UA)
+        .header(reqwest::header::USER_AGENT, user_agent)
         .timeout(Duration::from_secs(45))
         .send()
         .await?;
@@ -295,7 +296,7 @@ mod tests {
                 client.write_all(reply.as_bytes()).await.unwrap();
             };
             let path = dir.path().join("media");
-            let (result, ()) = tokio::join!(fetch(&http, &url, &path, limit), serve);
+            let (result, ()) = tokio::join!(fetch(&http, crate::innertube::UA, &url, &path, limit), serve);
             assert_eq!(result.is_ok(), ok);
             if ok {
                 assert_eq!(std::fs::read(path).unwrap(), b"data");

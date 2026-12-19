@@ -351,11 +351,7 @@ fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Response) {
         }
     }
     if resp.clicked() {
-        if !app.music_mode && matches!(app.page, Page::YouTube(super::YtPage::Watch(_))) {
-            app.yt.watch_drawer_open = !app.yt.watch_drawer_open;
-        } else {
-            app.sidebar_collapsed = !app.sidebar_collapsed;
-        }
+        app.toggle_sidebar();
     }
 }
 
@@ -1146,21 +1142,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         app.restart_to_update(ui.ctx());
     }
     if toggle_music_mode {
-        app.music_mode = !app.music_mode;
-        app.window_title = if app.music_mode { "YT Music" } else { "YouTube" }.to_owned();
-        if app.music_mode {
-            app.yt.stop_hover();
-            app.yt.hover_player = None;
-            if let Some(p) = &app.yt.player {
-                p.stop();
-            }
-            app.yt.status = crate::player::PlayerStatus::default();
-            app.actions.push(Action::Go(Page::Home));
-        } else {
-            app.audio.send(crate::audio::AudioCmd::Pause);
-            app.yt.loading_feed = true;
-            app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home)));
-        }
+        app.switch_mode(ui.ctx());
     }
     if let Some(page) = go_to {
         app.yt.watch_drawer_open = false;
@@ -1439,7 +1421,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 ui.painter().line_segment([pos2(hr.center().x - 8.0, y), pos2(hr.center().x + 8.0, y)], egui::Stroke::new(1.8, col));
             }
             if hresp.on_hover_text("Menu").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                app.yt.watch_drawer_open = !app.yt.watch_drawer_open;
+                app.toggle_sidebar();
             }
             ui.add_space(4.0);
             let (lr, lresp) = ui.allocate_exact_size(vec2(106.0, 32.0), Sense::click());

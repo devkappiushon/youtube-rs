@@ -121,3 +121,6 @@ yt-short-comments = Comments (C)
 yt-buffering = Buffering…
 yt-short-save = Save
 yt-short-dislike = Dislike
+yt-key-pin = Always-on-top window
+yt-key-sidebar = Toggle sidebar
+yt-key-switch = YouTube / Music

@@ -327,6 +327,7 @@ unsafe impl Send for RenderBackend {}
 struct Inner {
     handle: *mut MpvHandle,
     render: RenderBackend,
+    pending_video: Option<String>,
     wake: *const WakeState,
     active: bool,
 }
@@ -462,6 +463,7 @@ impl VideoPlayer {
             inner: Arc::new(Mutex::new(Inner {
                 handle,
                 render: RenderBackend::None,
+                pending_video: None,
                 wake: wake_ptr,
                 active: false,
             })),
@@ -484,6 +486,7 @@ impl VideoPlayer {
         start_secs: f64,
     ) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
+        inner.pending_video = None;
         // Flush any active stream before loading a new URL/quality so libmpv immediately
         // switches resolution instead of keeping buffered frames from the previous stream.
         if inner.active {
@@ -501,7 +504,13 @@ impl VideoPlayer {
             Self::set_str(inner.handle, "start", "none")?;
         }
         log::info!("mpv: loading video (separate audio: {})", audio_url.is_some());
-        Self::command(inner.handle, &["loadfile", video_url, "replace"])?;
+        // With vo=libmpv, opening a fast local/cached file before the first
+        // paint can leave mpv without a video output. Keep only the latest load.
+        if matches!(inner.render, RenderBackend::None) {
+            inner.pending_video = Some(video_url.to_owned());
+        } else {
+            Self::command(inner.handle, &["loadfile", video_url, "replace"])?;
+        }
         Self::set_flag(inner.handle, "pause", false)?;
         inner.active = true;
         Ok(())
@@ -616,7 +625,16 @@ impl VideoPlayer {
     pub fn stop(&self) {
         let mut inner = self.inner.lock().unwrap();
         let _ = Self::command(inner.handle, &["stop"]);
+        inner.pending_video = None;
         inner.active = false;
+    }
+
+    fn start_pending(inner: &mut Inner) {
+        if let Some(url) = inner.pending_video.take()
+            && let Err(err) = Self::command_async(inner.handle, &["loadfile", &url, "replace"])
+        {
+            log::warn!("Failed to queue playback after renderer initialization: {err}");
+        }
     }
 
     pub fn status(&self) -> PlayerStatus {
@@ -704,6 +722,7 @@ impl VideoPlayer {
                 mpv_render_context_set_update_callback(ctx, Some(on_mpv_render_update), inner.wake as *mut c_void);
             }
             inner.render = RenderBackend::OpenGl { ctx, target: None };
+            Self::start_pending(&mut inner);
         }
 
         let RenderBackend::OpenGl { ctx, target } = &mut inner.render else { return };
@@ -803,6 +822,7 @@ impl VideoPlayer {
                 mpv_render_context_set_update_callback(ctx, Some(on_mpv_render_update), inner.wake as *mut c_void);
             }
             inner.render = RenderBackend::Software { ctx, buf: Vec::new(), w: 0, h: 0, tex: None };
+            Self::start_pending(&mut inner);
         }
 
         let RenderBackend::Software { ctx, buf, w: bw, h: bh, tex } = &mut inner.render else { return };
@@ -816,16 +836,22 @@ impl VideoPlayer {
             let mut stride: usize = w * 4;
             let mut params = [
                 MpvRenderParam { param_type: MPV_RENDER_PARAM_SW_SIZE, data: size.as_mut_ptr().cast() },
-                MpvRenderParam { param_type: MPV_RENDER_PARAM_SW_FORMAT, data: c"rgba".as_ptr() as *mut c_void },
+                MpvRenderParam { param_type: MPV_RENDER_PARAM_SW_FORMAT, data: c"rgb0".as_ptr() as *mut c_void },
                 MpvRenderParam { param_type: MPV_RENDER_PARAM_SW_STRIDE, data: (&mut stride as *mut usize).cast() },
                 MpvRenderParam { param_type: MPV_RENDER_PARAM_SW_POINTER, data: buf.as_mut_ptr().cast() },
                 MpvRenderParam { param_type: MPV_RENDER_PARAM_INVALID, data: ptr::null_mut() },
             ];
-            unsafe {
-                let _ = mpv_render_context_render(*ctx, params.as_mut_ptr());
-                mpv_render_context_report_swap(*ctx);
+            let rc = unsafe { mpv_render_context_render(*ctx, params.as_mut_ptr()) };
+            if rc < 0 {
+                log::warn!("libmpv software render failed: {}", mpv_err(rc));
+                return;
             }
-            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], buf);
+            unsafe { mpv_render_context_report_swap(*ctx) };
+            // libmpv guarantees rgb0. Its padding byte is not an alpha channel.
+            for pixel in buf.as_chunks_mut::<4>().0 {
+                pixel[3] = 255;
+            }
+            let img = egui::ColorImage::from_rgba_premultiplied([w, h], buf);
             match tex {
                 Some(t) => t.set(img, egui::TextureOptions::LINEAR),
                 None => *tex = Some(ui.ctx().load_texture("mpv-sw-frame", img, egui::TextureOptions::LINEAR)),
@@ -916,6 +942,49 @@ impl VideoPlayer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn first_paint_decodes_a_video_loaded_before_renderer_creation() {
+        // A tiny white YUV clip exercises libmpv without a network, GPU or external encoder.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("white.y4m");
+        let mut clip = b"YUV4MPEG2 W32 H18 F10:1 Ip A1:1 C420jpeg\n".to_vec();
+        for _ in 0..20 {
+            clip.extend_from_slice(b"FRAME\n");
+            clip.extend_from_slice(&[235; 32 * 18]);
+            clip.extend_from_slice(&[128; 32 * 9]);
+        }
+        std::fs::write(&path, clip).unwrap();
+        let player = VideoPlayer::new().unwrap();
+        player.set_hwdec(false).unwrap();
+        player.load(path.to_str().unwrap(), None, None, 0.0).unwrap();
+        let ctx = egui::Context::default();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            ctx.run_ui(Default::default(), |ui| {
+                player.paint(ui, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(64.0, 36.0)), false);
+            }).textures_delta.clear();
+            let white = matches!(&player.inner.lock().unwrap().render,
+                RenderBackend::Software { buf, .. } if buf.as_chunks::<4>().0.iter().any(|p| p[3] == 255 && p[..3].iter().all(|&c| c > 200)));
+            if white && player.status().video_w == 32 {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "no decoded white video frame");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        player.stop();
+    }
+
+    #[test]
+    fn first_paint_only_starts_the_latest_uncancelled_load() {
+        let player = VideoPlayer::new().unwrap();
+        player.load("first.mp4", None, None, 0.0).unwrap();
+        player.load("second.mp4", None, None, 0.0).unwrap();
+        assert_eq!(player.inner.lock().unwrap().pending_video.as_deref(), Some("second.mp4"));
+        player.stop();
+        assert!(player.inner.lock().unwrap().pending_video.is_none());
+        assert!(!player.status().active);
+    }
 
     #[test]
     fn mpv_initializes_and_updates_properties() {

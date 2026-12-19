@@ -10,27 +10,36 @@ pub(super) struct Recovery {
     position: f64,
     speed: Option<f64>,
     retry: bool,
+    extra_refresh: bool,
 }
 
 impl Recovery {
     // The default quality selector can select the same failing URL family on every retry.
     // Keep the original quality list so a manual selection can leave fallback playback.
-    pub(super) fn fallback(&self, plan: &PlaybackPlan, watch: bool) -> Option<Fallback> {
+    pub(super) fn fallback(&self, plan: &PlaybackPlan, current: usize, watch: bool) -> Option<Fallback> {
         if !watch || plan.is_live || plan.videos.is_empty() {
             return None;
         }
         let hls = plan.hls_manifest_url.as_ref().map(|_| Fallback::Hls);
         let combined = plan.combined.as_ref().map(|_| Fallback::Combined);
-        match self.attempts {
-            1 => hls.or(combined),
-            2 if hls.is_some() => combined,
-            _ => None,
-        }
+        let codec = plan.videos.get(current)
+            .filter(|v| v.codec == crate::innertube::VideoCodec::Av01)
+            .filter(|_| !plan.audios.is_empty() || plan.best_audio.is_some())
+            .and_then(|v| plan.alternate_videos.iter().enumerate()
+                .filter(|(_, other)| other.url != v.url)
+                .min_by_key(|(_, other)| (other.quality_tier().abs_diff(v.quality_tier()), other.codec, std::cmp::Reverse(other.bitrate)))
+                .map(|(index, _)| Fallback::Codec(index)));
+        [codec, hls, combined].into_iter().flatten().nth(self.attempts.checked_sub(1)? as usize)
+    }
+
+    fn exhausted(&self) -> bool {
+        self.attempts >= 3 + u8::from(self.extra_refresh)
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Fallback {
+    Codec(usize),
     Hls,
     Combined,
 }
@@ -46,6 +55,13 @@ impl YoutubeState {
         let now = Instant::now();
         let st = &self.status;
         let r = &mut self.recovery;
+        // The last load can finish after the timeout. Let a decoded frame
+        // dismiss the stale notice without interrupting playback with a retry.
+        if r.exhausted() && self.plan.is_some() && st.active && !st.idle && !st.buffering
+            && st.video_w > 0 && st.position > r.position && !r.retry
+        {
+            self.error = None;
+        }
         if self.error.is_none() {
             if self.plan.is_none()
                 || !st.active
@@ -62,6 +78,7 @@ impl YoutubeState {
                 r.stalled = None;
                 if r.healthy.get_or_insert(now).elapsed().as_secs() >= 10 {
                     r.attempts = 0;
+                    r.extra_refresh = false;
                 }
                 return;
             }
@@ -74,7 +91,7 @@ impl YoutubeState {
         } else {
             15
         };
-        if r.attempts >= 3 && self.error.is_some() && !r.retry {
+        if r.exhausted() && self.error.is_some() && !r.retry {
             return;
         }
         if !r.retry && r.stalled.get_or_insert(now).elapsed() < Duration::from_secs(delay) {
@@ -84,9 +101,10 @@ impl YoutubeState {
         let manual = r.retry;
         if r.retry {
             r.attempts = 0;
+            r.extra_refresh = false;
             r.retry = false;
         }
-        if r.attempts >= 3 {
+        if r.exhausted() {
             self.error = Some(crate::tr!("yt-playback-failed").into());
             return;
         }
@@ -98,7 +116,9 @@ impl YoutubeState {
         // Try each alternative once, then request fresh URLs if they also fail.
         if let Some(plan) = &self.plan {
             r.speed = Some(st.speed);
-            if let Some(fallback) = r.fallback(plan, watch && !manual) {
+            if let Some(fallback) = r.fallback(plan, self.active_quality_idx, watch && !manual) {
+                // Three distinct local alternatives still leave one fresh lookup.
+                r.extra_refresh = r.attempts == 3;
                 let position = r.position;
                 self.status = Default::default();
                 self.local_short = None;
@@ -109,13 +129,16 @@ impl YoutubeState {
             }
             self.refresh_resume_at = Some((id.clone(), r.position));
         }
+        let alternate = watch && !manual && self.plan.as_ref().is_some_and(|plan| {
+            !plan.is_live && plan.user_agent == crate::innertube::UA
+        });
         self.player.as_ref().unwrap().stop();
         self.local_short = None;
         self.plan = None;
         self.status = Default::default();
         self.loading_watch = true;
         self.error = None;
-        backend.request(Req::YtPlaybackPlan(id.clone()));
+        backend.request(Req::YtPlaybackPlan { video_id: id.clone(), alternate });
     }
 
     pub(super) fn restored_stream(&mut self) {
@@ -193,24 +216,55 @@ mod tests {
         assert_eq!(plan.videos[0].url, "https://media/video");
         assert_eq!(plan.combined.as_ref().unwrap().url, "https://media/combined");
         let mut recovery = Recovery { attempts: 1, ..Default::default() };
-        assert_eq!(recovery.fallback(&plan, true), Some(Fallback::Hls));
+        assert_eq!(recovery.fallback(&plan, 0, true), Some(Fallback::Hls));
         recovery.attempts = 2;
-        assert_eq!(recovery.fallback(&plan, true), Some(Fallback::Combined));
+        assert_eq!(recovery.fallback(&plan, 0, true), Some(Fallback::Combined));
         plan.hls_manifest_url = None;
         recovery.attempts = 1;
-        assert_eq!(recovery.fallback(&plan, true), Some(Fallback::Combined));
+        assert_eq!(recovery.fallback(&plan, 0, true), Some(Fallback::Combined));
         plan.combined = None;
-        assert_eq!(recovery.fallback(&plan, true), None);
+        assert_eq!(recovery.fallback(&plan, 0, true), None);
+    }
+
+    #[test]
+    fn av1_stall_uses_nearest_other_codec_then_distinct_streams() {
+        let plan = crate::innertube::extract_playback_plan(&serde_json::json!({
+            "streamingData": {
+                "hlsManifestUrl": "master",
+                "adaptiveFormats": [
+                    {"mimeType":"video/mp4; codecs=av01", "width":1280, "height":720, "url":"av1"},
+                    {"mimeType":"video/webm; codecs=vp9", "width":1280, "height":720, "url":"vp9"},
+                    {"mimeType":"video/mp4; codecs=avc1", "width":640, "height":360, "url":"avc"},
+                    {"mimeType":"audio/webm", "itag":251, "url":"audio"}
+                ],
+                "formats":[{"mimeType":"video/mp4; codecs=avc1,mp4a", "width":640, "height":360, "url":"combined"}]
+            }
+        }), "test").unwrap();
+        assert_eq!(plan.videos.len(), 2);
+        assert_eq!(plan.videos[0].url, "av1");
+        let mut r = Recovery { attempts: 1, ..Default::default() };
+        let Some(Fallback::Codec(i)) = r.fallback(&plan, 0, true) else { panic!("no alternate codec") };
+        assert_eq!(plan.alternate_videos[i].url, "vp9");
+        assert_eq!(r.fallback(&plan, 0, false), None);
+        r.attempts = 2;
+        assert_eq!(r.fallback(&plan, 0, true), Some(Fallback::Hls));
+        r.attempts = 3;
+        assert_eq!(r.fallback(&plan, 0, true), Some(Fallback::Combined));
+        r.extra_refresh = true;
+        assert!(!r.exhausted());
+        r.attempts = 4;
+        assert_eq!(r.fallback(&plan, 0, true), None);
+        assert!(r.exhausted());
     }
 
     #[test]
     fn shorts_live_and_initial_playback_use_the_normal_player_path() {
         let mut plan = plan();
         let mut recovery = Recovery::default();
-        assert_eq!(recovery.fallback(&plan, true), None);
+        assert_eq!(recovery.fallback(&plan, 0, true), None);
         recovery.attempts = 1;
-        assert_eq!(recovery.fallback(&plan, false), None);
+        assert_eq!(recovery.fallback(&plan, 0, false), None);
         plan.is_live = true;
-        assert_eq!(recovery.fallback(&plan, true), None);
+        assert_eq!(recovery.fallback(&plan, 0, true), None);
     }
 }

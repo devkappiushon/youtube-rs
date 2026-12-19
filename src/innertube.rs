@@ -288,6 +288,9 @@ pub struct CaptionTrack {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlaybackPlan {
+    pub user_agent: &'static str,
+    /// Keep alternate decoder choices out of the quality menu.
+    pub alternate_videos: Vec<VideoFormat>,
     pub video_id: String,
     pub title: String,
     pub author: String,
@@ -345,12 +348,24 @@ impl PlaybackPlan {
 /// captions, and live HLS manifest for any YouTube video ID. Falls back to iOS Producer
 /// if visionOS refuses the video (e.g. Made for Kids).
 pub async fn playback_plan(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<PlaybackPlan> {
-    match player(http, video_id, visitor_data).await.and_then(|resp| extract_playback_plan(&resp, video_id)) {
+    resolve_playback(http, video_id, visitor_data, false).await
+}
+
+/// On a Watch stall, try the other native source first. A successful metadata
+/// response does not imply that the media itself was playable.
+pub async fn resolve_playback(http: &reqwest::Client, video_id: &str, visitor_data: &str, alternate: bool) -> anyhow::Result<PlaybackPlan> {
+    let (first, second) = if alternate { (&IOS_PRODUCER, &VISIONOS) } else { (&VISIONOS, &IOS_PRODUCER) };
+    let resolve = async |client: &Client| {
+        let response = player_with(http, video_id, visitor_data, client).await?;
+        let mut plan = extract_playback_plan(&response, video_id)?;
+        plan.user_agent = client.ua;
+        Ok::<_, anyhow::Error>(plan)
+    };
+    match resolve(first).await {
         Ok(plan) => Ok(plan),
-        Err(first_err) => {
-            log::warn!("visionOS playback_plan failed for {video_id} ({first_err:#}); trying iOS Producer fallback");
-            let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await.map_err(|_| first_err)?;
-            extract_playback_plan(&resp, video_id)
+        Err(err) => {
+            log::warn!("{} playback lookup failed for {video_id}, trying {}", first.name, second.name);
+            resolve(second).await.map_err(|_| err)
         }
     }
 }
@@ -405,6 +420,10 @@ pub fn extract_playback_plan(resp: &Value, video_id: &str) -> anyhow::Result<Pla
     let combined = raw_videos.iter().find(|v| {
         v.codec == VideoCodec::Avc1 && progressive.iter().any(|f| f["url"].as_str() == Some(&v.url))
     }).cloned();
+
+    let alternate_videos = raw_videos.iter().filter(|v| {
+        v.codec != VideoCodec::Av01 && adaptive.iter().any(|f| f["url"].as_str() == Some(&v.url))
+    }).cloned().collect();
 
     // Keep one best codec per (height, fps) tier for a clean quality selector.
     let mut videos: Vec<VideoFormat> = Vec::new();
@@ -483,6 +502,8 @@ pub fn extract_playback_plan(resp: &Value, video_id: &str) -> anyhow::Result<Pla
     let storyboard_spec = resp["storyboards"]["playerStoryboardSpecRenderer"]["spec"].as_str().map(str::to_owned);
 
     Ok(PlaybackPlan {
+        user_agent: UA,
+        alternate_videos,
         video_id: video_id.to_owned(),
         title,
         author,

@@ -103,7 +103,7 @@ pub struct YoutubeState {
     quality_change: short_cache::QualityChange,
     pub shorts_last_wheel: f64,
     pub os_pip: bool,
-    pub pre_pip_size: Option<Vec2>,
+    pub pre_pip_window: Option<(Vec2, bool)>,
     pub osd: Option<(String, f64)>,
     pub volume_osd: Option<(u32, bool, f64)>,
     pub last_mouse_pos: Option<egui::Pos2>,
@@ -309,7 +309,7 @@ impl Default for YoutubeState {
             quality_change: Default::default(),
             shorts_last_wheel: 0.0,
             os_pip: false,
-            pre_pip_size: None,
+            pre_pip_window: None,
             osd: None,
             volume_osd: None,
             last_mouse_pos: None,
@@ -507,7 +507,7 @@ impl YoutubeState {
             self.plan = Some(std::sync::Arc::new(plan));
             self.start_current_plan(0.0);
         } else {
-            backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
+            backend.request(Req::YtPlaybackPlan { video_id: video_id.to_owned(), alternate: false });
         }
         if self.watch.is_none() {
             backend.request(Req::YtWatch(video_id.to_owned()));
@@ -749,7 +749,7 @@ impl YoutubeState {
         let _ = player.set_muted(self.hover_muted);
         let res = if plan.is_live {
             if let Some(hls) = &plan.hls_manifest_url {
-                player.load(hls, None, Some(crate::innertube::UA), 0.0)
+                player.load(hls, None, Some(plan.user_agent), 0.0)
             } else {
                 Err(anyhow::anyhow!("no HLS manifest for hover live stream"))
             }
@@ -758,9 +758,9 @@ impl YoutubeState {
             let idx = plan.pick_quality_index(480);
             let vid = &plan.videos[idx];
             let aud = plan.best_audio.as_ref().map(|a| a.url.as_str());
-            player.load(&vid.url, aud, Some(crate::innertube::UA), 0.0)
+            player.load(&vid.url, aud, Some(plan.user_agent), 0.0)
         } else if let Some(hls) = &plan.hls_manifest_url {
-            player.load(hls, None, Some(crate::innertube::UA), 0.0)
+            player.load(hls, None, Some(plan.user_agent), 0.0)
         } else {
             Err(anyhow::anyhow!("no playable hover stream"))
         };
@@ -1321,13 +1321,16 @@ impl YoutubeState {
             };
             let _ = player.set_hls_bitrate(hls_cap);
             if let Some(hls) = &plan.hls_manifest_url {
-                player.load(hls, None, Some(crate::innertube::UA), if plan.is_live { 0.0 } else { start_secs })
+                player.load(hls, None, Some(plan.user_agent), if plan.is_live { 0.0 } else { start_secs })
             } else {
                 Err(anyhow::anyhow!("no HLS manifest for live stream"))
             }
         } else if let Some(video) = plan.combined.as_ref().filter(|_| fallback == Some(recovery::Fallback::Combined)) {
-            player.load(&video.url, None, Some(crate::innertube::UA), start_secs)
-        } else if let Some(vid) = plan.videos.get(self.active_quality_idx) {
+            player.load(&video.url, None, Some(plan.user_agent), start_secs)
+        } else if let Some(vid) = match fallback {
+            Some(recovery::Fallback::Codec(index)) => plan.alternate_videos.get(index),
+            _ => plan.videos.get(self.active_quality_idx),
+        } {
             log::info!("mpv: loading {} ({}) at {:.1}s", vid.label, vid.codec.label(), start_secs);
             let aud = plan
                 .audios
@@ -1339,10 +1342,10 @@ impl YoutubeState {
                 player.load(&video, audio.as_deref(), None, start_secs)
             } else {
                 self.local_short = None;
-                player.load(&vid.url, aud, Some(crate::innertube::UA), start_secs)
+                player.load(&vid.url, aud, Some(plan.user_agent), start_secs)
             }
         } else if let Some(hls) = &plan.hls_manifest_url {
-            player.load(hls, None, Some(crate::innertube::UA), start_secs)
+            player.load(hls, None, Some(plan.user_agent), start_secs)
         } else {
             Err(anyhow::anyhow!("no playable stream in plan"))
         };

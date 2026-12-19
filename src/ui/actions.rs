@@ -13,6 +13,42 @@ use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
+#[derive(Debug, PartialEq, Eq)]
+enum WindowShortcut {
+    Sidebar,
+    Pin,
+    Switch,
+}
+
+// Use the modifiers captured at key-down, even if the modifier was released in this frame.
+fn window_shortcut(event: &egui::Event) -> Option<WindowShortcut> {
+    let egui::Event::Key { key, pressed: true, repeat: false, modifiers: m, .. } = event else {
+        return None;
+    };
+    match (key, m.ctrl || m.command, m.alt, m.shift) {
+        (egui::Key::B, true, false, false) => Some(WindowShortcut::Sidebar),
+        (egui::Key::P, false, true, false) => Some(WindowShortcut::Pin),
+        (egui::Key::Y, true, false, true) => Some(WindowShortcut::Switch),
+        _ => None,
+    }
+}
+
+#[test]
+fn window_shortcuts_ignore_repeats_and_keep_miniplayer_and_queue_keys_separate() {
+    use egui::{Key, Modifiers as M};
+    let pressed = |key, modifiers, repeat| window_shortcut(&egui::Event::Key {
+        key, physical_key: None, modifiers, pressed: true, repeat,
+    });
+    assert_eq!(pressed(Key::P, M::ALT, false), Some(WindowShortcut::Pin));
+    assert_eq!(pressed(Key::B, M::COMMAND, false), Some(WindowShortcut::Sidebar));
+    assert_eq!(pressed(Key::B, M::CTRL, false), Some(WindowShortcut::Sidebar));
+    assert_eq!(pressed(Key::Y, M::CTRL | M::SHIFT, false), Some(WindowShortcut::Switch));
+    assert_eq!(pressed(Key::Y, M::CTRL | M::SHIFT, true), None);
+    assert_eq!(pressed(Key::P, M::NONE, false), None);
+    assert_eq!(pressed(Key::P, M::SHIFT, false), None);
+    assert_eq!(pressed(Key::P, M::CTRL | M::ALT, false), None);
+}
+
 impl App {
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
         Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
@@ -685,6 +721,45 @@ impl App {
         }
     }
 
+    pub(super) fn toggle_sidebar(&mut self) {
+        if !self.music_mode && matches!(self.page, Page::YouTube(super::YtPage::Watch(_))) {
+            self.yt.watch_drawer_open = !self.yt.watch_drawer_open;
+        } else {
+            self.sidebar_collapsed = !self.sidebar_collapsed;
+        }
+    }
+
+    pub(super) fn switch_mode(&mut self, ctx: &egui::Context) {
+        if self.yt.os_pip {
+            super::youtube::toggle_os_pip(ctx, &mut self.yt);
+        }
+        if self.fullscreen {
+            self.set_fullscreen(ctx, false);
+        }
+        self.mini.request(false);
+        self.yt.watch_drawer_open = false;
+        self.music_mode = !self.music_mode;
+        self.window_title = if self.music_mode { "YT Music" } else { "YouTube" }.to_owned();
+        if self.music_mode {
+            self.yt.stop_hover();
+            self.yt.hover_player = None;
+            if let Some(p) = &self.yt.player {
+                p.stop();
+            }
+            // Ignore late playback responses after changing modes.
+            self.yt.active_video_id = None;
+            self.yt.plan = None;
+            self.yt.loading_watch = false;
+            self.yt.release_shorts();
+            self.yt.status = Default::default();
+            self.actions.push(Action::Go(Page::Home));
+        } else {
+            self.audio.send(crate::audio::AudioCmd::Pause);
+            self.yt.loading_feed = true;
+            self.actions.push(Action::Go(Page::YouTube(super::YtPage::Home)));
+        }
+    }
+
     pub(super) fn shortcuts(&mut self, ctx: &egui::Context) {
         // Space or the arrows are being picked as a shortcut, not pressed.
         if self.hotkeys.capturing() {
@@ -709,6 +784,31 @@ impl App {
         // In a text box, Ctrl+arrows move the cursor by words (and lines) instead; on a
         // focused button or slider they still skip and change the volume.
         let editing = ctx.text_edit_focused();
+        if !editing && !modal_open && !backup_prompt_open && !self.palette.is_open()
+            && !self.yt.shortcuts_open && !self.yt.share_open && self.yt.save_dialog.is_none()
+            && let Some(action) = ctx.input_mut(|i| {
+                let (idx, action) = i.events.iter().enumerate().find_map(|(idx, event)| Some((idx, window_shortcut(event)?)))?;
+                i.events.remove(idx);
+                Some(action)
+            })
+        {
+            match action {
+                WindowShortcut::Switch => self.switch_mode(ctx),
+                WindowShortcut::Sidebar if !self.yt.os_pip && !self.fullscreen => self.toggle_sidebar(),
+                WindowShortcut::Pin if self.yt.os_pip || (!self.music_mode
+                    && self.yt.active_video_id.is_some()
+                    && matches!(self.page, Page::YouTube(super::YtPage::Watch(_)))) => {
+                    if self.fullscreen {
+                        self.set_fullscreen(ctx, false);
+                    }
+                    self.yt.watch_drawer_open = false;
+                    super::youtube::toggle_os_pip(ctx, &mut self.yt);
+                }
+                _ => return,
+            }
+            ctx.request_repaint();
+            return;
+        }
         let i = ctx.input(|i| {
             // Once per press, and not with Ctrl+F and the like, which mean something else.
             let k = |key: egui::Key| {
@@ -749,18 +849,14 @@ impl App {
         // In YouTube mode, don't let music shortcuts (Space, arrows, L, Q, etc.) hijack
         // playback or start the background music engine.
         if !self.music_mode {
-            let (toggle_sidebar, focus_search, toggle_help) = ctx.input(|i| {
-                let sb = !editing && i.modifiers.ctrl && i.key_pressed(egui::Key::B);
+            let (focus_search, toggle_help) = ctx.input(|i| {
                 let sr = !typing && !i.modifiers.ctrl && !i.modifiers.alt && !i.modifiers.shift && i.key_pressed(egui::Key::Slash);
                 let hp = !typing
                     && !i.modifiers.ctrl
                     && !i.modifiers.alt
                     && (i.key_pressed(egui::Key::Questionmark) || (i.modifiers.shift && i.key_pressed(egui::Key::Slash)));
-                (sb, sr, hp)
+                (sr, hp)
             });
-            if toggle_sidebar {
-                self.sidebar_collapsed = !self.sidebar_collapsed;
-            }
             if focus_search {
                 self.search_refocus = true;
             }

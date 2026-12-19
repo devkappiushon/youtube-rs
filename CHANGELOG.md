@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Alt+P enters and exits the floating player. Ctrl+B opens the Watch drawer. Ctrl+Shift+Y switches between YouTube and Music.
+- The first video waits for the libmpv renderer. Software rendering now uses opaque RGB frames.
+- Regular videos can retry a stalled AV1 stream with H.264 or VP9 and refresh the stream from another source. Windows playback still needs confirmation.
+- Distribution notices now include project attribution, fonts and embedded JavaScript headers.
+
 ## 0.5.0-beta.4 · 2026-12-18
 
 - Shorts keeps the channel and title outside the video. Open the full description by clicking the title.

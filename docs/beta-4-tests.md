@@ -119,3 +119,21 @@ Make one copy per platform and package. Start with the smoke checks. Use a test 
 ## Reporting
 
 For each failure, record its ID, exact steps, expected and actual result, reproducibility, and a redacted screenshot or relevant log excerpt. Do not share tokens, cookies, account emails or private URLs. Report crashes, unexpected data sharing, data loss or installation failures first.
+
+## Next development build — keyboard regression checks
+
+- Focus the app outside a text field. Press Ctrl+B twice on Home and again on Watch. Check that the sidebar collapses and returns on Home and the overlay drawer opens and closes on Watch.
+- Press Ctrl+Shift+Y twice. Check that Music opens, video playback stops and video Home returns without overlapping audio. Use Command instead of Ctrl on macOS.
+- Open a regular video and press Alt+P (Option+P on macOS). Focus another window and check that the compact player stays above it. Focus the player again and repeat the shortcut to restore. Test Escape, maximized and fullscreen entry separately.
+- Record original and restored dimensions and display scaling. A headless native Wayland test restored the Watch view at a smaller size. Verify the actual compositor and X11 separately. Window stacking depends on compositor support.
+- Repeat with a search field or dialog active. Window shortcuts should leave the current task alone.
+
+## Next development build — Windows Watch regression
+
+- [ ] W01 Start from a fully closed app. Open the previously failing Bandai Namco Filmworks trailer directly, before visiting Shorts or hovering over a preview. Verify the first frame, audio and advancing timeline for 60 seconds.
+- [ ] W02 Repeat after playing a Short. Compare startup with W01. Repeat signed out and signed in, then try a second unrelated video.
+- [ ] W03 Open a previously downloaded local video immediately after launch. Confirm a visible image and advancing playback. Repeat with hardware decoding disabled.
+- [ ] W04 Interrupt the connection long enough to drain the buffer. Reconnect and check that the current title, position, speed and audio remain correct. If the failure message appears, check that Try again resumes without requiring a restart.
+- [ ] W05 Switch videos during recovery. Verify the previous stream never replaces the new one and audio never overlaps. Check that a live broadcast still opens and manual quality selection still works.
+
+For failures, record package type, OS, GPU, renderer, hardware decoding, time to failure and whether the problem occurs before or after Shorts. Share only redacted retry messages. Exclude cookies, signed URLs and profile files.
