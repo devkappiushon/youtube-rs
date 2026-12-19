@@ -97,6 +97,7 @@ pub struct YoutubeState {
     pub shorts_idx: usize,
     pub shorts_comments_open: bool,
     recovery: recovery::Recovery,
+    fallback_playing: bool,
     short_cache: short_cache::Cache,
     local_short: Option<short_cache::Media>,
     quality_change: short_cache::QualityChange,
@@ -302,6 +303,7 @@ impl Default for YoutubeState {
             shorts_idx: 0,
             shorts_comments_open: false,
             recovery: Default::default(),
+            fallback_playing: false,
             short_cache: Default::default(),
             local_short: None,
             quality_change: Default::default(),
@@ -456,6 +458,7 @@ impl YoutubeState {
         self.last_status_poll = None;
         self.status = PlayerStatus::default();
         self.recovery = Default::default();
+        self.fallback_playing = false;
         self.refresh_resume_at = None;
         self.active_video_id = Some(video_id.to_owned());
         self.watch = None;
@@ -837,7 +840,7 @@ impl YoutubeState {
         if self.status.paused {
             return;
         }
-        if self.auto_quality && self.local_short.is_none() && !self.loading_watch
+        if self.auto_quality && !self.fallback_playing && self.local_short.is_none() && !self.loading_watch
             && let Some(plan) = &self.plan
             && !plan.is_live && !plan.videos.is_empty()
             && let Some(index) = self.quality_change.update(now_inst, &self.status, self.active_quality_idx, plan, self.auto_target_height())
@@ -1063,7 +1066,7 @@ impl YoutubeState {
             Resp::YtPlaybackFailed(id) => {
                 if self.active_video_id.as_ref() == Some(id) && self.loading_watch {
                     self.loading_watch = false;
-                    self.error = Some(crate::tr!("yt-playback-failed").into());
+                    self.error = Some(crate::tr!("yt-playback-lookup-failed").into());
                 }
                 true
             }
@@ -1289,9 +1292,17 @@ impl YoutubeState {
     }
 
     fn start_current_plan(&mut self, start_secs: f64) {
+        self.load_plan(start_secs, None);
+    }
+
+    fn load_plan(&mut self, start_secs: f64, fallback: Option<recovery::Fallback>) {
+        self.fallback_playing = fallback.is_some();
+        if let Some(source) = fallback {
+            log::warn!("Trying alternate video stream: {source:?}");
+        }
         let Some(player) = &self.player else { return };
         let Some(plan) = &self.plan else { return };
-        let res = if plan.is_live {
+        let res = if plan.is_live || fallback == Some(recovery::Fallback::Hls) {
             let hls_cap = if self.auto_quality {
                 match self.auto_target_height() {
                     h if h >= 1080 => "max",
@@ -1310,10 +1321,12 @@ impl YoutubeState {
             };
             let _ = player.set_hls_bitrate(hls_cap);
             if let Some(hls) = &plan.hls_manifest_url {
-                player.load(hls, None, Some(crate::innertube::UA), 0.0)
+                player.load(hls, None, Some(crate::innertube::UA), if plan.is_live { 0.0 } else { start_secs })
             } else {
                 Err(anyhow::anyhow!("no HLS manifest for live stream"))
             }
+        } else if let Some(video) = plan.combined.as_ref().filter(|_| fallback == Some(recovery::Fallback::Combined)) {
+            player.load(&video.url, None, Some(crate::innertube::UA), start_secs)
         } else if let Some(vid) = plan.videos.get(self.active_quality_idx) {
             log::info!("mpv: loading {} ({}) at {:.1}s", vid.label, vid.codec.label(), start_secs);
             let aud = plan
@@ -1335,7 +1348,7 @@ impl YoutubeState {
         };
         if let Err(e) = res {
             log::error!("libmpv load failed: {e:#}");
-            self.error = Some(e.to_string());
+            self.error = Some(crate::tr!("yt-playback-open-failed").into());
         } else {
             self.error = None;
         }

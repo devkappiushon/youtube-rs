@@ -600,7 +600,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
             }
 
-            if !overlay_interacted
+            if !overlay_interacted && state.error.is_none() && !state.loading_watch
                 && let Some(player) = &state.player
             {
                 if resp.double_clicked() {
@@ -2034,7 +2034,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 }
             }
 
-            if !overlay_interacted
+            if !overlay_interacted && state.error.is_none() && !state.loading_watch
                 && let Some(player) = &state.player
             {
                 if resp.double_clicked() {

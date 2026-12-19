@@ -2321,7 +2321,7 @@ impl eframe::App for App {
         }
         self.yt.tick(matches!(self.page, Page::YouTube(YtPage::Shorts)));
         if !self.music_mode && matches!(self.page, Page::YouTube(YtPage::Shorts | YtPage::Watch(_))) {
-            self.yt.recover_stream(&self.backend, ctx);
+            self.yt.recover_stream(&self.backend, ctx, matches!(self.page, Page::YouTube(YtPage::Watch(_))));
         }
         if let Some(next_id) = self.yt.pending_watch.take() {
             self.actions.push(Action::Go(Page::YouTube(YtPage::Watch(next_id))));

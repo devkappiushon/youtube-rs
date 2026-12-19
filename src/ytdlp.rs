@@ -273,7 +273,12 @@ fn run_video_plan(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: 
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    cmd.args(["-J", "--no-playlist", "--no-warnings", "--ignore-config", "--no-check-formats"]);
+    // serde_json expects UTF-8 even when the Windows console uses a legacy code page.
+    // has_runtime() accepts Node on PATH, so enable it just as the audio resolver does.
+    cmd.args(["-J", "--encoding", "utf-8", "--no-playlist", "--no-warnings", "--ignore-config", "--no-check-formats"]);
+    if runtime.is_none() {
+        cmd.args(["--js-runtimes", "node"]);
+    }
     if let Some(rt) = runtime {
         cmd.args(["--js-runtimes", rt]);
     }
@@ -326,6 +331,7 @@ fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::inner
     let hls_manifest_url = info["manifest_url"].as_str().map(str::to_owned);
 
     let formats = info["formats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut combined = None;
     let mut raw_videos: Vec<VideoFormat> = Vec::new();
     let mut audios: Vec<AudioFormat> = Vec::new();
 
@@ -352,7 +358,11 @@ fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::inner
             let fps = f["fps"].as_f64().unwrap_or(30.0).round() as u32;
             let bitrate = (f["vbr"].as_f64().or_else(|| f["tbr"].as_f64()).unwrap_or(0.0) * 1000.0) as u64;
             let label = if fps > 30 { format!("{height}p{fps}") } else { format!("{height}p") };
-            raw_videos.push(VideoFormat { itag, url: url.to_owned(), width, height, fps, bitrate, codec, label });
+            let video = VideoFormat { itag, url: url.to_owned(), width, height, fps, bitrate, codec, label };
+            if codec == VideoCodec::Avc1 && acodec != "none" && combined.as_ref().is_none_or(|v: &VideoFormat| height > v.height) {
+                combined = Some(video.clone());
+            }
+            raw_videos.push(video);
         } else if acodec != "none" {
             let opus = acodec.contains("opus");
             let bitrate = (f["abr"].as_f64().or_else(|| f["tbr"].as_f64()).unwrap_or(0.0) * 1000.0) as u64;
@@ -386,6 +396,7 @@ fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::inner
         duration_secs,
         is_live,
         hls_manifest_url,
+        combined,
         videos,
         best_audio,
         audios,
@@ -640,6 +651,16 @@ fn solver_errors(stderr: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fallback_video_requires_embedded_audio() {
+        let info = serde_json::json!({"formats": [
+            {"vcodec": "avc1", "acodec": "none", "height": 1080, "url":"video-only"},
+            {"vcodec": "avc1", "acodec": "mp4a", "height": 360, "url":"combined"}
+        ]});
+        let plan = parse_ytdlp_plan(&info, "test").unwrap();
+        assert_eq!(plan.combined.unwrap().url, "combined");
+    }
 
     #[test]
     fn only_older_builds_are_asked_for_the_tv_player_script() {

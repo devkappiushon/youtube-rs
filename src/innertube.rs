@@ -295,6 +295,8 @@ pub struct PlaybackPlan {
     pub duration_secs: u64,
     pub is_live: bool,
     pub hls_manifest_url: Option<String>,
+    /// Single-file H.264 with audio, retained even if another codec wins its tier.
+    pub combined: Option<VideoFormat>,
     /// Deduplicated best format per `(height, fps)` sorted highest quality first.
     pub videos: Vec<VideoFormat>,
     pub best_audio: Option<AudioFormat>,
@@ -400,6 +402,10 @@ pub fn extract_playback_plan(resp: &Value, video_id: &str) -> anyhow::Result<Pla
             .then_with(|| b.bitrate.cmp(&a.bitrate))
     });
 
+    let combined = raw_videos.iter().find(|v| {
+        v.codec == VideoCodec::Avc1 && progressive.iter().any(|f| f["url"].as_str() == Some(&v.url))
+    }).cloned();
+
     // Keep one best codec per (height, fps) tier for a clean quality selector.
     let mut videos: Vec<VideoFormat> = Vec::new();
     for v in raw_videos {
@@ -484,6 +490,7 @@ pub fn extract_playback_plan(resp: &Value, video_id: &str) -> anyhow::Result<Pla
         duration_secs,
         is_live,
         hls_manifest_url,
+        combined,
         videos,
         best_audio,
         audios,

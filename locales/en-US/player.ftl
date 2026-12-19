@@ -106,7 +106,9 @@ shorts-description-loading = Loading description…
 
 yt-data-saver = Data saver
 yt-data-saver-note = For metered connections, turn off Shorts preloading and limit automatic quality to 480p.
-yt-playback-failed = Video unavailable. Check your connection or try another video.
+yt-playback-failed = Playback stalled. The player couldn't reconnect.
+yt-playback-lookup-failed = No playable stream was found for this video.
+yt-playback-open-failed = The player couldn't open the video stream.
 yt-reconnecting = Reconnecting…
 yt-retry = Try again
 yt-no-shorts = No Shorts available
