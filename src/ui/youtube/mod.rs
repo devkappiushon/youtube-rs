@@ -908,17 +908,10 @@ impl YoutubeState {
             }
             Resp::YtShorts { page, append } => {
                 self.loading_feed = false;
-                if *append {
-                    append_unique(&mut self.shorts, page);
-                    // Bound feed metadata while keeping a substantial back-scroll history.
-                    let discard = self.shorts_idx.saturating_sub(200).min(self.shorts.videos.len());
-                    self.shorts.videos.drain(..discard);
-                    self.shorts_idx -= discard;
-                } else {
+                if !append {
                     self.last_continuation = None;
-                    self.shorts_idx = 0;
-                    self.shorts = page.clone();
                 }
+                shorts::merge_feed(&mut self.shorts, &mut self.shorts_idx, page);
                 true
             }
             Resp::YtGuide(channels) => {

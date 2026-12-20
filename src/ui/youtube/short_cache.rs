@@ -107,6 +107,10 @@ impl Cache {
             return None;
         }
         let mut prepared = entry.metadata.try_recv().ok()?;
+        if prepared.plan.video_id != id {
+            return None;
+        }
+        prepared.watch = prepared.watch.filter(|watch| watch.video_id == id);
         if let (Ok(throughput), Some(media)) = (entry.media.try_recv(), &mut prepared.media) {
             media.throughput = throughput;
         } else {

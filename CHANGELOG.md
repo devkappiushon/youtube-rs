@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Shorts keeps the clip you clicked when recommendations arrive. Scroll over the video to switch clips with comments open, or over comments to read the thread. Stalled Shorts can retry alternate streams.
+
+- Opt in under Settings → Privacy to count your current desktop session on the website. Website visitors can join the beta or release email list.
+
 - Alt+P enters and exits the floating player. Ctrl+B opens the Watch drawer. Ctrl+Shift+Y switches between YouTube and Music.
 - The first video waits for the libmpv renderer. Software rendering now uses opaque RGB frames.
 - Regular videos can retry a stalled AV1 stream with H.264 or VP9 and refresh the stream from another source. Windows playback still needs confirmation.

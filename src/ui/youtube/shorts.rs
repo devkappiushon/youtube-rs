@@ -10,6 +10,29 @@ mod layout;
 mod description;
 mod settings;
 
+pub(super) fn merge_feed(feed: &mut FeedPage, index: &mut usize, page: &FeedPage) {
+    // Explicit refresh clears the queue first. Otherwise keep the current clip,
+    // including any navigation that happened while a page was in flight.
+    append_unique(feed, page);
+    let discard = index.saturating_sub(200).min(feed.videos.len());
+    feed.videos.drain(..discard);
+    *index -= discard;
+}
+
+fn wheel_step(events: &[egui::Event], pointer: Option<egui::Pos2>, bounds: Rect, panel: Option<Rect>) -> isize {
+    let Some(pos) = pointer else { return 0 };
+    if !bounds.contains(pos) || panel.is_some_and(|rect| rect.contains(pos)) {
+        return 0;
+    }
+    events.iter().find_map(|event| {
+        let egui::Event::MouseWheel { delta, modifiers, source, .. } = event else { return None };
+        if modifiers.any() || *source == egui::MouseWheelSource::Momentum || delta.y.abs() <= delta.x.abs() {
+            return None;
+        }
+        Some(if delta.y < 0.0 { 1 } else { -1 })
+    }).unwrap_or(0)
+}
+
 pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_opengl: bool) -> YtNav {
     let mut nav = YtNav::None;
     if state.shorts.videos.is_empty() {
@@ -32,24 +55,17 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         state.shorts_idx = 0;
     }
 
-    // Keyboard shortcuts & debounced mouse-wheel scroll switch Shorts (real YouTube behavior).
     let now_s = ui.input(|i| i.time);
-    if !ui.ctx().egui_wants_keyboard_input() && !ui.ctx().any_popup_open() && state.save_dialog.is_none() {
+    let can_navigate = !ui.ctx().any_popup_open() && state.save_dialog.is_none()
+        && !state.share_open && !state.shortcuts_open;
+    if can_navigate && !ui.ctx().text_edit_focused() {
         ui.input(|i| {
-            let wheel_y = i.smooth_scroll_delta.y;
-            if now_s - state.shorts_last_wheel > 0.35 && !state.shorts_comments_open && !state.show_desc {
-                if wheel_y < -28.0 && state.shorts_idx + 1 < total {
-                    state.shorts_idx += 1;
-                    state.shorts_last_wheel = now_s;
-                } else if wheel_y > 28.0 && state.shorts_idx > 0 {
-                    state.shorts_idx -= 1;
-                    state.shorts_last_wheel = now_s;
-                }
-            }
             if i.key_pressed(egui::Key::ArrowDown) && state.shorts_idx + 1 < total {
                 state.shorts_idx += 1;
+                state.shorts_last_wheel = now_s;
             } else if i.key_pressed(egui::Key::ArrowUp) && state.shorts_idx > 0 {
                 state.shorts_idx -= 1;
+                state.shorts_last_wheel = now_s;
             }
             if let Some(player) = &state.player {
                 if i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::K) {
@@ -109,6 +125,25 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     };
     let panel_open = state.shorts_comments_open || state.show_desc;
     let layout = layout::Layout::allocate(ui, aspect, panel_open);
+    // Reserve wheel events inside the panel for the comments/description
+    // scroll area. Outside it a wheel notch still navigates the feed.
+    if can_navigate {
+        let bounds = ui.clip_rect().intersect(ui.max_rect());
+        let step = ui.input(|i| wheel_step(&i.events, i.pointer.hover_pos(), bounds, panel_open.then_some(layout.panel)));
+        if step != 0 {
+            ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+            let ready = now_s - state.shorts_last_wheel > 0.35;
+            state.shorts_last_wheel = now_s;
+            let next = state.shorts_idx.saturating_add_signed(step).min(total - 1);
+            if ready && next != state.shorts_idx {
+                state.shorts_idx = next;
+                let id = state.shorts.videos[next].video_id.clone();
+                state.open_watch(&id, backend);
+                ui.ctx().request_repaint();
+                return nav;
+            }
+        }
+    }
     let vid_rect = layout.video;
     let vid_w = vid_rect.width();
     let vid_resp = ui.interact(vid_rect, egui::Id::unique("yt-shorts-surface"), Sense::click());
@@ -383,6 +418,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         let next_id = state.shorts.videos[state.shorts_idx].video_id.clone();
         state.open_watch(&next_id, backend);
         ui.ctx().request_repaint();
+        return nav;
     }
 
     let can_dn = state.shorts_idx + 1 < total;
@@ -407,6 +443,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         let next_id = state.shorts.videos[state.shorts_idx].video_id.clone();
         state.open_watch(&next_id, backend);
         ui.ctx().request_repaint();
+        return nav;
     }
 
     if panel_open != (state.shorts_comments_open || state.show_desc) {
@@ -612,6 +649,36 @@ fn shorts_icon_btn(ui: &mut Ui, uri: &'static str, bytes: &'static [u8], label: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn late_recommendations_keep_the_clicked_short_and_deduplicate() {
+        let card = |id: &str| VideoCard { video_id: id.into(), ..Default::default() };
+        let mut feed = FeedPage { videos: vec![card("dune")], ..Default::default() };
+        let mut idx = 0;
+        let page = FeedPage { videos: vec![card("dogs"), card("dune")], ..Default::default() };
+        merge_feed(&mut feed, &mut idx, &page);
+        assert_eq!(feed.videos[idx].video_id, "dune");
+        assert_eq!(feed.videos.len(), 2);
+        idx = 1;
+        merge_feed(&mut feed, &mut idx, &page);
+        assert_eq!(feed.videos[idx].video_id, "dogs");
+    }
+
+    #[test]
+    fn comments_own_only_wheel_events_over_the_panel() {
+        let bounds = Rect::from_min_max(pos2(0., 0.), pos2(900., 600.));
+        let panel = Rect::from_min_max(pos2(550., 0.), pos2(840., 600.));
+        let events = [egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line, delta: vec2(0., -1.),
+            phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        }];
+        let step = |x| wheel_step(&events, Some(pos2(x, 200.)), bounds, Some(panel));
+        assert_eq!(step(200.), 1);
+        assert_eq!(step(700.), 0);
+        assert_eq!(step(870.), 1);
+        assert_eq!(step(-10.), 0);
+    }
 
     #[test]
     fn long_channel_leaves_room_for_subscription() {
