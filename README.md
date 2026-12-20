@@ -1,10 +1,8 @@
-<div align="center">
-  <a href="https://youtube-rs.gettarane.workers.dev/"><img src="assets/icon/icon.png" width="112" alt="youtube-rs crab icon"></a>
-  <h1>youtube-rs</h1>
-  <p><strong>Watch videos, browse Shorts and switch to Music in one native desktop app.</strong></p>
-  <p><a href="https://youtube-rs.gettarane.workers.dev/">Website</a> · <a href="https://github.com/manish0467/youtube-rs/releases/tag/v0.5.0-beta.4.playback.5">Download the beta</a> · <a href="https://youtube-rs.gettarane.workers.dev/#release">Join the waitlist</a> · <a href="CHANGELOG.md">Changelog</a></p>
-  <p>Rust · egui · libmpv &nbsp; | &nbsp; <a href="https://github.com/manish0467/youtube-rs/releases"><strong>3 package downloads</strong></a> across all releases as of December 21, 2026</p>
-</div>
+# <img src="assets/icon/icon.png" width="44" height="44" align="absmiddle" alt=""> youtube-rs
+
+A native desktop app for YouTube, Shorts and YouTube Music on Windows, macOS and Linux.
+
+**[Download the beta](#install-the-beta)** &nbsp; · &nbsp; [Website](https://youtube-rs.gettarane.workers.dev/) &nbsp; · &nbsp; [Join the waitlist](https://youtube-rs.gettarane.workers.dev/#release) &nbsp; · &nbsp; [Changelog](CHANGELOG.md)
 
 ![Watch with an Up Next queue and theater, captions and mini-player controls](docs/readme/desktop/watch.png)
 
@@ -22,6 +20,8 @@
 | Other Linux x86_64 | [AppImage](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.AppImage) or [tarball](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.tar.gz). See [runtime requirements](docs/distribution.md#linux-packages). |
 
 The Arch and RPM packages were built locally from the release tarball. Use [their separate checksums](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/SHA256SUMS-linux-extra.txt). Installation on the target distributions is still pending.
+
+<sub>[3 package downloads](https://github.com/manish0467/youtube-rs/releases) across all releases as of December 21, 2026.</sub>
 
 ## Explore the app
 
@@ -68,6 +68,8 @@ Press `?` for the shortcut guide. Leave text fields and dismiss dialogs before u
 ---
 
 ## Building from Source
+
+youtube-rs uses Rust, egui and libmpv.
 
 ### Prerequisites
 - **Rust** (stable toolchain)
