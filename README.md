@@ -1,71 +1,45 @@
 <div align="center">
+  <a href="https://youtube-rs.gettarane.workers.dev/"><img src="assets/icon/icon.png" width="112" alt="youtube-rs crab icon"></a>
   <h1>youtube-rs</h1>
-  <p><strong>A fast, native YouTube desktop client written in Rust.</strong></p>
-  <p>Powered by <code>libmpv</code>, <code>egui</code>, and YouTube's InnerTube API — no Electron, no embedded browser, with a built-in reversible toggle for YouTube Music.</p>
-
-  <p>
-    <img src="https://img.shields.io/badge/built%20with-Rust%20%2B%20libmpv%20%2B%20egui-ff2020?style=flat-square" alt="Rust + libmpv + egui">
-    <img src="https://img.shields.io/badge/platform-Linux%20%7C%20macOS%20%7C%20Windows-333?style=flat-square" alt="Platforms">
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-333?style=flat-square" alt="License: GPL-3.0"></a>
-  </p>
+  <p><strong>Watch videos, browse Shorts and switch to Music in one native desktop app.</strong></p>
+  <p><a href="https://youtube-rs.gettarane.workers.dev/">Website</a> · <a href="https://github.com/manish0467/youtube-rs/releases/tag/v0.5.0-beta.4.playback.5">Download the beta</a> · <a href="https://youtube-rs.gettarane.workers.dev/#release">Join the waitlist</a> · <a href="CHANGELOG.md">Changelog</a></p>
+  <p>Rust · egui · libmpv &nbsp; | &nbsp; <a href="https://github.com/manish0467/youtube-rs/releases"><strong>3 package downloads</strong></a> across all releases as of December 21, 2026</p>
 </div>
 
-<p align="center">
-  <img src="docs/readme/yt/home-hover.jpg" alt="youtube-rs Home feed with inline hover-to-play preview, Mute/CC controls, and interactive hover seekbar" width="100%">
-</p>
+![Watch with an Up Next queue and theater, captions and mini-player controls](docs/readme/desktop/watch.png)
 
-<p align="center">
-  <img src="docs/readme/yt/watch-page.jpg" alt="youtube-rs Watch page with native libmpv playback, SponsorBlock seekbar, and Up Next sidebar" width="100%">
-</p>
+## Install the beta
 
----
+[0.5.0-beta.4.playback.5](https://github.com/manish0467/youtube-rs/releases/tag/v0.5.0-beta.4.playback.5) adds automatic recovery for interrupted videos and Shorts. Downloads require repository access while the beta is private. [Verify the checksum](docs/distribution.md#check-your-download) before installing.
 
-## Install and get help
+| Platform | Choose a package |
+| --- | --- |
+| Windows x64 | [Installer](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-setup-x86_64.exe) or [portable ZIP](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-windows-x86_64.zip). Both are unsigned. |
+| macOS on Apple silicon | [DMG](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-macos-arm64.dmg) or [ZIP](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-macos-arm64.zip). Ad hoc signed without Apple notarization. |
+| Ubuntu / Debian x86_64 | [Download the DEB](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.deb) and run `sudo apt install ./youtube-rs-linux-x86_64.deb` in the download folder. |
+| Arch / EndeavourOS x86_64 | [Arch package](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-bin-0.5.0beta.4.playback.5-1-x86_64.pkg.tar.zst) · [Install with pacman](docs/distribution.md#arch-linux) |
+| Fedora / openSUSE x86_64 | [RPM](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-0.5.0.beta.4.playback.5-1.x86_64.rpm) · [Install with DNF or Zypper](docs/distribution.md#fedora-and-opensuse) |
+| Other Linux x86_64 | [AppImage](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.AppImage) or [tarball](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.tar.gz). See [runtime requirements](docs/distribution.md#linux-packages). |
 
-[Download a release](https://github.com/manish0467/youtube-rs/releases) · [Install, verify or troubleshoot](docs/distribution.md) · [Changes and known issues](CHANGELOG.md) · [Build a local package](docs/releasing.md)
+The Arch and RPM packages were built locally from the release tarball. Use [their separate checksums](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/SHA256SUMS-linux-extra.txt). Installation on the target distributions is still pending.
 
-## Benchmarks (RAM & Processes)
+## Explore the app
 
-Most desktop YouTube clients wrap the full web app in Electron or a browser tab. `youtube-rs` renders natively with `egui` + `libmpv` in a single process:
+Pin a tutorial above your editor with **Alt+P**, or press **I** to keep watching while you browse. Press **Ctrl+Shift+Y** to switch between video and Music.
 
-| Metric | `youtube-rs` (`--release`) | Google Chrome | Chromium |
-| --- | --- | --- | --- |
-| **Memory (RSS)** | **~241 MB** | ~1,084 MB | ~2,152 MB |
-| **Processes** | **1** | 11 | 15 |
-| **Release Binary Size** | **53 MB** | — | — |
-| **Embedded Browser / Electron** | **No** | Yes | Yes |
+| Home | Music |
+| --- | --- |
+| [![Video feed with topic filters and subscriptions](docs/readme/desktop/home.png)](docs/readme/desktop/home.png) | [![Music mixes, albums and playback queue](docs/readme/desktop/music.png)](docs/readme/desktop/music.png) |
+| Hover to preview a video and scrub through its timeline. | Find a mix, queue an album or return to a playlist. |
+| **Shorts** | **Keyboard shortcuts** |
+| [![Shorts player with channel details below the clip](docs/readme/desktop/shorts.png)](docs/readme/desktop/shorts.png) | [![Keyboard guide for playback, navigation and Shorts](docs/readme/desktop/shortcuts.png)](docs/readme/desktop/shortcuts.png) |
+| Use ↑ and ↓ to switch clips and C to open comments. | Press **?** to bring up the guide inside the app. |
 
-<sub>Measured on Linux 7.3 (`11th Gen Intel Core i5-1155G7`, `Mesa Intel Iris Xe Graphics`) via `/proc/&lt;pid&gt;/status` (`VmRSS`) and `ps`: `youtube-rs` release build with Home feed &amp; OpenGL renderer loaded vs. active Chrome and Chromium browser sessions on the same machine.</sub>
-
----
-
-## Features
-
-### Video Playback (`libmpv`)
-- **Native `libmpv` video player:** Supports **AV1, VP9, and H.264 up to 4K60**, plus live HLS streams, with multi-threaded software decoding (`dav1d`/FFmpeg) to avoid GPU driver VA-API artifacts.
-- **YouTube Watch Page overlay:** Smooth bottom black fade gradient, full-width red seekbar with **SponsorBlock** segment markers, chapter ticks, **Storyboard frame previews** on hover, frosted Play/Pause & hover-expanding Volume slider, live elapsed/remaining time toggle, active chapter display, Autoplay switch, one-click **CC** toggle, Theater mode, and Fullscreen.
-- **In-Player Glass Settings Panel (`⚙`):** Translucent YouTube-style settings menu with **Stable Volume** (`dynaudnorm`), **Ambient mode**, **Subtitles/CC**, working **Sleep timer** (`10`–`60 min`), **Playback speed**, **Quality**, **Multi-language Audio Tracks**, and **Stats for Nerds**.
-- **Auto-PiP on scroll & OS Always-on-Top PiP:** Scrolling down to read descriptions or comments automatically moves the video into a floating corner mini-player instead of shrinking it. Pressing `P` or clicking PiP launches a borderless, draggable, always-on-top window with transport controls and seekbar.
-- **Inline Hover-to-Play:** Hovering over any video card plays a muted inline preview directly inside the 16:9 thumbnail with curved circular **Mute/Unmute** and **CC** controls, an interactive red hover seekbar, and Storyboard frame previews.
-
-### Browsing & Discovery
-- **Home, Subscriptions & Channels:** Infinite-scroll 16:9 video grids with category filter chips, animated skeleton loaders, watched-progress red bars, and a collapsible sidebar (`Ctrl+B` / `≡`) with subscribed channels and unread dots.
-- **YouTube Shorts Player:** Dedicated vertical 9:16 Shorts experience with mouse-wheel / arrow-key navigation, adaptive slim/wide layout, frosted volume slider pill, playback settings menu, and inline comments.
-- **Watch History, Playlists, Watch Later & Liked Videos:** Date-grouped Watch History with Shorts shelves and search/filter chips; sticky full-height gradient hero cards with **Play all** and **Shuffle** queue support for playlists.
-- **Search with Filters:** Search across YouTube with filters (`All`, `Videos`, `Today`, `This week`, `Under 4 min`, `Over 20 min`, `Live`, `Most viewed`).
-
-### Account, Social & Utilities
-- **Google Sign-in & Watch History Sync:** Syncs subscriptions, notifications, Watch Later, Liked Videos, playlists, and cross-device watch history.
-- **Native YouTube Comments & Live Chat:** Loads video comments directly below the description with clickable timestamps and pagination, plus live chat polling on active livestreams.
-- **YouTube-Style `Save to...` & Notifications:** Floating `Save to...` playlist popover with cover thumbnails, bookmark states, inline **`+ New playlist`** creation, and bottom-left thumbnail saved toasts; monochrome vector bell icon with unread notifications inbox.
-- **Return YouTube Dislike & Offline Downloads:** Displays dislike counts alongside likes and lets you download videos locally to `~/Videos/yt-rs/`.
-- **Reversible Music Mode:** One-click **Switch to Music** in the sidebar switches cleanly to full YouTube Music mode (synced lyrics, equalizer, crossfade, Listen Together) and back anytime.
-
----
+Testing a build? Start with the [beta checklist](docs/beta-4-tests.md). See [troubleshooting](docs/distribution.md#troubleshooting) before reporting playback issues.
 
 ## Keyboard Shortcuts
 
-Press **`Shift+?`** anywhere in the app to open the built-in Keyboard Shortcuts cheat sheet.
+Press `?` for the shortcut guide. Leave text fields and dismiss dialogs before using window shortcuts. On macOS use Command for the sidebar and mode switch, and Option for pinning.
 
 | Key | Action |
 | --- | --- |
@@ -80,14 +54,15 @@ Press **`Shift+?`** anywhere in the app to open the built-in Keyboard Shortcuts 
 | `C` | Toggle Captions (Watch) · Toggle Comments (Shorts) |
 | `T` | Toggle Theater mode |
 | `F` | Toggle Fullscreen |
-| `P` | Toggle OS Always-on-Top PiP |
+| `Alt+P` | Pin the active Watch video or restore its window |
 | `I` | Minimize to corner Mini-Player |
 | `Shift+N` / `Shift+P` | Next / Previous video in queue |
 | `/` | Focus Search bar from anywhere |
 | `Shift+?` | Open Keyboard Shortcuts modal |
 | `Alt+←` / `Alt+→` | Back / Forward page navigation |
 | `Ctrl+R` / `F5` | Refresh current feed |
-| `Ctrl+B` | Toggle sidebar |
+| `Ctrl+B` | Toggle the sidebar or the Watch drawer |
+| `Ctrl+Shift+Y` | Switch between video and Music |
 | `Esc` | Close modal / Exit Fullscreen or OS PiP |
 
 ---
@@ -106,17 +81,23 @@ Press **`Shift+?`** anywhere in the app to open the built-in Keyboard Shortcuts 
 ```sh
 git clone https://github.com/manish0467/youtube-rs.git
 cd youtube-rs
-cargo run --release
+cargo run --locked --release
 ```
 
 ### Run Tests & Lint
 ```sh
 cargo clippy --locked --all-targets -- -D warnings
-cargo test --locked -- innertube::tests player::tests yt::tests
+cargo test --locked
 ```
 
 ---
 
-## Acknowledgements & License
+## Contribute
 
-Built on top of [ytm-rs](https://github.com/grapedjuice/ytm-rs) and licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for details.
+Read [CONTRIBUTING](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). For packaging and release work, see [building packages](docs/releasing.md) and the [launch checklist](docs/launch.md).
+
+## Credits and license
+
+Based on [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice and contributors. Distributed under [GPL-3.0-only](LICENSE). See [NOTICE](NOTICE) and [third-party components](THIRD_PARTY.md).
+
+Independent of Google and YouTube. See [names and artwork](TRADEMARK.md) and [privacy](PRIVACY.md). The website counts opted-in desktop sessions. [Choose beta invitations or a release email](https://youtube-rs.gettarane.workers.dev/#release).

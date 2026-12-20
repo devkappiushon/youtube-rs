@@ -13,9 +13,51 @@ Choose a file from the [releases page](https://github.com/manish0467/youtube-rs/
 
 Use Windows Installed apps to remove an installed copy, or `sudo apt remove youtube-rs` for the Debian package. For the other formats, remove the extracted app or AppImage. Keep personal data and downloads until you are sure you no longer need them.
 
+## Linux packages
+
+These instructions cover x86_64 builds of [playback.5](https://github.com/manish0467/youtube-rs/releases/tag/v0.5.0-beta.4.playback.5). Download the package into a clean directory. For Arch and RPM, download [SHA256SUMS-linux-extra.txt](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/SHA256SUMS-linux-extra.txt) and run `sha256sum --check --ignore-missing SHA256SUMS-linux-extra.txt`. For other packages, download SHA256SUMS.txt and run `sha256sum --check --ignore-missing SHA256SUMS.txt`. Confirm the chosen filename says OK. The two supplemental packages are unsigned local builds and do not have GitHub workflow attestations. The AppImage includes libmpv but still needs compatible system libraries. The other formats use system libmpv. Use a recent distribution with WebKitGTK 4.1, GTK 3 and GStreamer audio plugins.
+
+These are local installs. There is no project APT repository, AUR listing or hosted RPM repository. For upgrades, repeat the installation with the new release and its matching recipe. Keep the current package until you have tested the upgrade.
+
+### Ubuntu and Debian
+
+Install the downloaded DEB with `sudo apt install ./youtube-rs-linux-x86_64.deb`. APT resolves dependencies from your configured repositories. Check the installed version with `dpkg-query -W youtube-rs`. Remove with `sudo apt remove youtube-rs`.
+
+### Arch Linux
+
+Install the verified package with `sudo pacman -U ./youtube-rs-bin-0.5.0beta.4.playback.5-1-x86_64.pkg.tar.zst`.
+
+To build it yourself, save the [PKGBUILD](../packaging/linux/aur/PKGBUILD) and the release tarball together in a new directory. Review the recipe, then run these commands there as a regular user. The local filename lets makepkg verify the private download without GitHub credentials.
+
+```sh
+sudo pacman -S --needed base-devel
+cp youtube-rs-linux-x86_64.tar.gz youtube-rs-v0.5.0-beta.4.playback.5.tar.gz
+makepkg -si
+pacman -Q youtube-rs-bin
+```
+
+Remove with `sudo pacman -R youtube-rs-bin`.
+
+### Fedora and openSUSE
+
+Install the verified RPM with `sudo dnf install ./youtube-rs-0.5.0.beta.4.playback.5-1.x86_64.rpm` on Fedora or `sudo zypper install ./youtube-rs-0.5.0.beta.4.playback.5-1.x86_64.rpm` on openSUSE.
+
+To build it yourself, save the [RPM spec](../packaging/linux/rpm/youtube-rs.spec) and release tarball together. Install the build tools with `sudo dnf install rpm-build` or `sudo zypper install rpm-build`. Build as your regular user in that directory. The spec checks the tarball before unpacking it.
+
+```sh
+rpmbuild -bb --define "_topdir $PWD/rpmbuild" --define "_sourcedir $PWD" youtube-rs.spec
+```
+
+Use the command for your distribution from the same folder. If dependencies are unavailable, try the AppImage.
+
+| Distribution | Install | Remove |
+| --- | --- | --- |
+| Fedora | `sudo dnf install ./rpmbuild/RPMS/x86_64/youtube-rs-*.rpm` | `sudo dnf remove youtube-rs` |
+| openSUSE | `sudo zypper install ./rpmbuild/RPMS/x86_64/youtube-rs-*.rpm` | `sudo zypper remove youtube-rs` |
+
 ## Check your download
 
-Compare the full result with the matching filename in SHA256SUMS.txt from the same release. Substitute the actual filename as needed.
+Compare the full result with the matching filename in SHA256SUMS-linux-extra.txt for Arch and RPM or SHA256SUMS.txt for all other packages from the same release. Substitute the actual filename as needed.
 
 - Windows PowerShell — `Get-FileHash .\youtube-rs-setup-x86_64.exe -Algorithm SHA256`
 - macOS — `shasum -a 256 youtube-rs-macos-arm64.dmg`

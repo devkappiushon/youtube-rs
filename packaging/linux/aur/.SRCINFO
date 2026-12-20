@@ -1,0 +1,25 @@
+pkgbase = youtube-rs-bin
+	pkgdesc = Native Rust desktop client for YouTube and YouTube Music powered by libmpv
+	pkgver = 0.5.0beta.4.playback.5
+	pkgrel = 1
+	url = https://github.com/manish0467/youtube-rs
+	arch = x86_64
+	license = GPL-3.0-only
+	depends = mpv
+	depends = gtk3
+	depends = webkit2gtk-4.1
+	depends = alsa-lib
+	depends = dbus
+	depends = libayatana-appindicator
+	depends = libxkbcommon-x11
+	depends = gst-plugins-good
+	depends = desktop-file-utils
+	optdepends = ffmpeg: mux audio and video for offline downloads
+	provides = youtube-rs
+	conflicts = youtube-rs
+	options = !strip
+	options = !debug
+	source = youtube-rs-v0.5.0-beta.4.playback.5.tar.gz::https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.tar.gz
+	sha256sums = 53af3360925552cd585c4e9b94d85fa364ae9a103441b62f55e9f3d72f17c25b
+
+pkgname = youtube-rs-bin
