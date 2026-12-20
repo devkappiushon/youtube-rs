@@ -65,6 +65,10 @@ impl YoutubeState {
         {
             self.error = None;
         }
+        if st.paused && self.plan.as_ref().is_some_and(|plan| plan.is_live) && !r.retry {
+            r.stalled = None;
+            return;
+        }
         if self.error.is_none() {
             if self.plan.is_none()
                 || !st.active

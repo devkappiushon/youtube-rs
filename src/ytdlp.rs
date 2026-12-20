@@ -401,6 +401,8 @@ fn parse_ytdlp_plan(info: &Value, video_id: &str) -> anyhow::Result<crate::inner
         channel_id,
         duration_secs,
         is_live,
+        live_dvr: None,
+        live_margin_secs: 20,
         hls_manifest_url,
         combined,
         videos,

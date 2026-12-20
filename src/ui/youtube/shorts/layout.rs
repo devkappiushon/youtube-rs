@@ -36,7 +36,9 @@ impl Layout {
         let compact = width < 390.0;
         let gutter = if compact { 88.0 } else { 160.0 };
         let usable = (width - gutter - if panel_beside { panel_width + 16.0 } else { 0.0 }).max(1.0);
-        let beside = aspect <= 0.72 && (usable - bounds.height() * aspect) >= 440.0;
+        // A 4:5 reel has the same layout as a 9:16 reel when the name and
+        // Subscribe button fit beside it. Only stack when space runs out.
+        let beside = (usable - bounds.height() * aspect) >= 440.0;
         // Reserve the footer before sizing the video. The player and the text never share pixels.
         let nav_row = compact && width < 320.0;
         let footer = if beside {
@@ -115,7 +117,7 @@ impl Layout {
 fn resizing_keeps_metadata_and_panels_off_the_video() {
     for width in (230..=1650).step_by(5) {
         for height in [480.0, 528.0, 780.0] {
-            for aspect in [0.45, 9.0 / 16.0, 1.0, 1.78] {
+            for aspect in [0.45, 9.0 / 16.0, 0.8, 1.0, 1.78] {
                 for open in [false, true] {
                     let bounds = Rect::from_min_size(pos2(238.0, 68.0), vec2(width as f32, height));
                     let l = Layout::new(bounds, aspect, open);

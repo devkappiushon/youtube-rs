@@ -137,3 +137,14 @@ For each failure, record its ID, exact steps, expected and actual result, reprod
 - [ ] W05 Switch videos during recovery. Verify the previous stream never replaces the new one and audio never overlaps. Check that a live broadcast still opens and manual quality selection still works.
 
 For failures, record package type, OS, GPU, renderer, hardware decoding, time to failure and whether the problem occurs before or after Shorts. Share only redacted retry messages. Exclude cookies, signed URLs and profile files.
+
+## Windows regression checks after playback.3
+
+- [ ] W06 With the same five-minute display timeout, play a regular video for seven minutes without touching the mouse or keyboard. Repeat with a live stream. Picture and audio should continue. Pause and verify the normal idle timeout applies again.
+- [ ] W07 Pause live playback for 30 seconds. Resume and check that the estimated delay remains visible unless playback caught up. Select Go live and compare with a fresh stream. Repeat in fullscreen and the mini-player.
+- [ ] W08 Hover over the mini-player, then pause it. Check for one set of controls. Try expand, fullscreen, mute, play and close.
+- [ ] W09 With Data saver off, advance through 20 Shorts at a steady pace, then repeat rapidly. Count waits longer than one second. Check titles and channels against the playing clip, including 4:5 clips. Open the full description on a few clips.
+- [ ] W10 Briefly interrupt the network after several clips preload. Check whether already prepared clips still start. Reconnect, then leave Shorts and check temporary files are released.
+- [ ] W11 Change volume, mute and playback speed, then advance one clip at a time. Check for silence from the upcoming clip and verify the settings after each transition. Skip several clips quickly and scroll back. Verify that the title, comments and audio match the visible clip.
+- [ ] W12 Compare a stream with DVR and one without. On a non-DVR stream, interrupt the network briefly while watching live and check for recovery. Repeat after an intentional pause. Resuming a DVR stream should preserve the delay until you select Go live.
+- [ ] W13 Turn Data saver on while scrolling. Verify that upcoming downloads stop and the current clip continues. Check the temporary folder after leaving Shorts. Return with Data saver off and verify preloading resumes.

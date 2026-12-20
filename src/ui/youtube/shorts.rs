@@ -19,6 +19,17 @@ pub(super) fn merge_feed(feed: &mut FeedPage, index: &mut usize, page: &FeedPage
     *index -= discard;
 }
 
+fn preload_depth(bps: u64, stalled: bool) -> usize {
+    match bps {
+        _ if stalled => 0,
+        0 => 2,
+        1..250_000 => 0,
+        250_000..600_000 => 1,
+        600_000..1_500_000 => 3,
+        _ => short_cache::AHEAD,
+    }
+}
+
 fn wheel_step(events: &[egui::Event], pointer: Option<egui::Pos2>, bounds: Rect, panel: Option<Rect>) -> isize {
     let Some(pos) = pointer else { return 0 };
     if !bounds.contains(pos) || panel.is_some_and(|rect| rect.contains(pos)) {
@@ -90,21 +101,17 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         });
     }
 
-    let current = state.shorts.videos[state.shorts_idx].clone();
+    let mut current = state.shorts.videos[state.shorts_idx].clone();
     if state.active_video_id.as_deref() != Some(current.video_id.as_str()) {
         state.open_watch(&current.video_id, backend);
     }
     let target = state.target_height();
-    let ahead = match state.last_net_bps {
-        _ if state.settings.data_saver || state.status.buffering || state.error.is_some() => 0,
-        0 => 1,
-        1..250_000 => 0,
-        250_000..600_000 => 1,
-        600_000..1_500_000 => 3,
-        _ => short_cache::AHEAD,
-    };
-    let end = (state.shorts_idx + 1 + ahead).min(total);
-    state.short_cache.update(&state.shorts.videos[state.shorts_idx + 1..end], backend, target, state.loading_watch);
+    if state.settings.data_saver {
+        state.short_cache.clear();
+    } else {
+        let ahead = preload_depth(state.last_net_bps, state.status.buffering || state.error.is_some());
+        state.short_cache.update(&state.shorts.videos[state.shorts_idx + 1..], backend, target, ahead);
+    }
     if state.status.eof
         && let Some(player) = &state.player
     {
@@ -139,12 +146,14 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
                 state.shorts_idx = next;
                 let id = state.shorts.videos[next].video_id.clone();
                 state.open_watch(&id, backend);
+                ui.ctx().request_discard("Short changed");
                 ui.ctx().request_repaint();
                 return nav;
             }
         }
     }
     let vid_rect = layout.video;
+    state.warm_next(ui, vid_rect, use_opengl);
     let vid_w = vid_rect.width();
     let vid_resp = ui.interact(vid_rect, egui::Id::unique("yt-shorts-surface"), Sense::click());
 
@@ -270,6 +279,19 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     }
 
     let details_rect = layout.details;
+    // Reel sequence cards often contain only an ID and thumbnail. The player
+    // response already has the title and author before Watch details arrive.
+    if let Some(plan) = state.plan.as_ref().filter(|p| p.video_id == current.video_id) {
+        if current.title.is_empty() {
+            current.title.clone_from(&plan.title);
+        }
+        if current.channel_name.is_empty() {
+            current.channel_name.clone_from(&plan.author);
+        }
+        if current.channel_id.is_none() && !plan.channel_id.is_empty() {
+            current.channel_id = Some(plan.channel_id.clone());
+        }
+    }
     let watch_info = state.watch.clone();
     let mut det_ui = ui.new_child(egui::UiBuilder::new().max_rect(details_rect));
     det_ui.shrink_clip_rect(details_rect);
@@ -383,7 +405,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     });
 
     // Auto-fetch more Shorts when approaching the end of the loaded list.
-    if state.shorts_idx + short_cache::AHEAD + 1 >= total
+    if state.shorts_idx + 2 * short_cache::AHEAD + 1 >= total
         && !state.loading_feed
         && let Some(tok) = state.shorts.continuation.clone()
         && state.last_continuation.as_deref() != Some(tok.as_str())
@@ -649,6 +671,14 @@ fn shorts_icon_btn(ui: &mut Ui, uri: &'static str, bytes: &'static [u8], label: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preload_depth_backs_off_on_slow_connections() {
+        assert_eq!(preload_depth(0, false), 2);
+        assert_eq!(preload_depth(90_000, false), 0);
+        assert_eq!(preload_depth(2_000_000, false), 6);
+        assert_eq!(preload_depth(2_000_000, true), 0);
+    }
 
     #[test]
     fn late_recommendations_keep_the_clicked_short_and_deduplicate() {

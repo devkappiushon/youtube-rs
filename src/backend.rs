@@ -1711,12 +1711,14 @@ impl Backend {
     }
 
     // Speculative lookups must never report failures or replace the active player's plan.
-    pub async fn prepare_short(&self, id: &str) -> anyhow::Result<(innertube::PlaybackPlan, Option<yt::WatchData>)> {
-        let auth = self.is_logged_in() && !self.yt_incognito.load(Ordering::Relaxed);
+    pub async fn prepare_short(&self, id: &str) -> anyhow::Result<innertube::PlaybackPlan> {
         let visitor = self.api.visitor_data(false).await.unwrap_or_default();
-        let http = self.http();
-        let (plan, watch) = tokio::join!(innertube::playback_plan(&http, id, &visitor), yt::watch(&self.api, id, auth));
-        Ok((plan?, watch.ok()))
+        innertube::playback_plan(&self.http(), id, &visitor).await
+    }
+
+    pub async fn short_details(&self, id: &str) -> anyhow::Result<yt::WatchData> {
+        let auth = self.is_logged_in() && !self.yt_incognito.load(Ordering::Relaxed);
+        yt::watch(&self.api, id, auth).await
     }
 
     pub fn set_yt_incognito(&self, on: bool) {

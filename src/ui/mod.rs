@@ -2323,7 +2323,7 @@ impl eframe::App for App {
             self.backend.request(Req::YtGuide);
             self.backend.request(Req::YtPlaylists(None));
         }
-        self.yt.tick(matches!(self.page, Page::YouTube(YtPage::Shorts)));
+        self.yt.tick(matches!(self.page, Page::YouTube(YtPage::Shorts)), &self.backend, ctx);
         if !self.music_mode && matches!(self.page, Page::YouTube(YtPage::Shorts | YtPage::Watch(_))) {
             self.yt.recover_stream(&self.backend, ctx);
         }
@@ -2417,7 +2417,11 @@ impl eframe::App for App {
             self.video.as_ref().is_some_and(|(id, p)| *id == t.id && p.as_ref().is_some_and(|p| !p.failed()))
         });
         if let Some(a) = &mut self.awake {
-            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
+            let status = &self.yt.status;
+            let streaming = status.active && !status.paused && !status.idle && !status.eof;
+            let visible = !self.window_hidden && !ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+            let youtube = crate::awake::Keep::of(streaming, visible && !self.yt.audio_only && status.video_w > 0, false);
+            a.set(youtube.max(crate::awake::Keep::of(playing, video, self.keep_screen_on)));
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.

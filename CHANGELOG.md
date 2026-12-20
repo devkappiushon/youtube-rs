@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Active, visible YouTube playback now requests that the display stay on. Pausing or minimizing releases the video display request.
+- Live controls estimate delay using buffered seek ranges and playback time. Go live seeks when possible and reopens the stream otherwise. After a network stall, streams without DVR can catch up automatically if you were watching live.
+- Shorts reuses pending requests and recent descriptions. A second muted player prepares the next clip when resources allow. Windows and Linux reduce preloading when available memory is low.
+- The mini-player keeps a single row of controls. Shorts prepares video and details independently, retains upcoming clips across brief stalls, and shows the title and channel from the player while full details load.
+
 - Shorts keeps the clip you clicked when recommendations arrive. Scroll over the video to switch clips with comments open, or over comments to read the thread. Stalled Shorts can retry alternate streams.
 
 - Opt in under Settings → Privacy to count your current desktop session on the website. Website visitors can join the beta or release email list.

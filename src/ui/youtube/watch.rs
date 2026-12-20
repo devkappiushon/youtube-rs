@@ -344,7 +344,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     );
                 }
 
-                let frac = if is_live { 1.0 } else { (pos / dur).clamp(0.0, 1.0) as f32 };
+                let frac = if is_live { f32::from(state.live.caught_up(&status)) } else { (pos / dur).clamp(0.0, 1.0) as f32 };
                 let played_x = track.left() + frac * track.width();
                 ui.painter().rect_filled(
                     Rect::from_min_max(track.left_top(), pos2(played_x, track.bottom())),
@@ -462,7 +462,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     if is_live {
-                                        ui.colored_label(Color32::from_rgb(255, 65, 65), RichText::new("● LIVE").strong().small());
+                                        state.live.button(ui, &status);
                                     } else {
                                         let time_str = if state.show_remaining {
                                             format!("-{} / {}", fmt_secs((status.duration - pos).max(0.0)), fmt_secs(status.duration))
@@ -1914,7 +1914,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                     let x1 = track.left() + ((seg.end / dur).clamp(0.0, 1.0) as f32) * track.width();
                     ui.painter().rect_filled(Rect::from_min_max(pos2(x0, track.top()), pos2(x1, track.bottom())), CornerRadius::same(1), Color32::from_rgb(0, 212, 0));
                 }
-                let frac = if is_live { 1.0 } else { (pos / dur).clamp(0.0, 1.0) as f32 };
+                let frac = if is_live { f32::from(state.live.caught_up(&status)) } else { (pos / dur).clamp(0.0, 1.0) as f32 };
                 let played_x = track.left() + frac * track.width();
                 ui.painter().rect_filled(Rect::from_min_max(track.left_top(), pos2(played_x, track.bottom())), CornerRadius::same(2), Color32::from_rgb(255, 20, 45));
                 if !is_live {
@@ -1968,8 +1968,12 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                             .corner_radius(CornerRadius::same(19))
                             .inner_margin(egui::Margin::symmetric(14, 9))
                             .show(ui, |ui| {
-                                let tstr = if is_live { "● LIVE".into() } else { format!("{} / {}", fmt_secs(pos), fmt_secs(status.duration)) };
-                                ui.label(RichText::new(tstr).size(13.0).color(Color32::WHITE));
+                                if is_live {
+                                    state.live.button(ui, &status);
+                                } else {
+                                    let tstr = format!("{} / {}", fmt_secs(pos), fmt_secs(status.duration));
+                                    ui.label(RichText::new(tstr).size(13.0).color(Color32::WHITE));
+                                }
                             });
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

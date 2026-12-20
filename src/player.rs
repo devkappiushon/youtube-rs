@@ -50,12 +50,26 @@ union MpvNodeUnion {
     string: *mut c_char,
     list: *mut MpvNodeList,
     int64: i64,
+    double: f64,
 }
 
 #[repr(C)]
 struct MpvNode {
     u: MpvNodeUnion,
     format: c_int,
+}
+
+impl MpvNode {
+    // Caller owns a valid libmpv node for the duration of the borrow.
+    unsafe fn field(&self, key: &CStr) -> Option<&Self> {
+        if self.format != MPV_FORMAT_NODE_MAP { return None; }
+        // SAFETY: a map has one NUL-terminated key and one node per entry.
+        unsafe {
+            let list = self.u.list.as_ref()?;
+            (0..list.num as usize).find(|&i| CStr::from_ptr(*list.keys.add(i)) == key)
+                .map(|i| &*list.values.add(i))
+        }
+    }
 }
 
 #[repr(C)]
@@ -71,6 +85,7 @@ const MPV_FORMAT_INT64: c_int = 4;
 const MPV_FORMAT_DOUBLE: c_int = 5;
 const MPV_FORMAT_NODE: c_int = 6;
 const MPV_FORMAT_NODE_ARRAY: c_int = 7;
+const MPV_FORMAT_NODE_MAP: c_int = 8;
 
 const MPV_RENDER_PARAM_INVALID: c_int = 0;
 const MPV_RENDER_PARAM_API_TYPE: c_int = 1;
@@ -95,6 +110,7 @@ unsafe extern "C" {
     fn mpv_set_property(ctx: *mut MpvHandle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
     fn mpv_set_property_string(ctx: *mut MpvHandle, name: *const c_char, data: *const c_char) -> c_int;
     fn mpv_get_property(ctx: *mut MpvHandle, name: *const c_char, format: c_int, data: *mut c_void) -> c_int;
+    fn mpv_free_node_contents(node: *mut MpvNode);
     fn mpv_error_string(error: c_int) -> *const c_char;
 
     fn mpv_render_context_create(res: *mut *mut MpvRenderContext, mpv: *mut MpvHandle, params: *mut MpvRenderParam) -> c_int;
@@ -485,6 +501,15 @@ impl VideoPlayer {
         user_agent: Option<&str>,
         start_secs: f64,
     ) -> anyhow::Result<()> {
+        self.load_stream(video_url, audio_url, user_agent, start_secs, false)
+    }
+
+    pub fn preload(&self, video: &str, audio: Option<&str>, agent: Option<&str>) -> anyhow::Result<()> {
+        self.set_muted(true)?;
+        self.load_stream(video, audio, agent, 0.0, true)
+    }
+
+    fn load_stream(&self, video_url: &str, audio_url: Option<&str>, user_agent: Option<&str>, start_secs: f64, paused: bool) -> anyhow::Result<()> {
         let mut inner = self.inner.lock().unwrap();
         inner.pending_video = None;
         // Flush any active stream before loading a new URL/quality so libmpv immediately
@@ -504,6 +529,7 @@ impl VideoPlayer {
             Self::set_str(inner.handle, "start", "none")?;
         }
         log::info!("mpv: loading video (separate audio: {})", audio_url.is_some());
+        Self::set_flag(inner.handle, "pause", paused)?;
         // With vo=libmpv, opening a fast local/cached file before the first
         // paint can leave mpv without a video output. Keep only the latest load.
         if matches!(inner.render, RenderBackend::None) {
@@ -511,7 +537,6 @@ impl VideoPlayer {
         } else {
             Self::command(inner.handle, &["loadfile", video_url, "replace"])?;
         }
-        Self::set_flag(inner.handle, "pause", false)?;
         inner.active = true;
         Ok(())
     }
@@ -637,6 +662,41 @@ impl VideoPlayer {
         }
     }
 
+    /// Latest contiguous cached interval containing the current playhead.
+    pub fn seekable_end(&self, position: f64) -> Option<f64> {
+        let inner = self.inner.lock().unwrap();
+        let mut root = MpvNode { format: 0, u: MpvNodeUnion { int64: 0 } };
+        // SAFETY: mpv initializes the node on success. Its children remain valid
+        // until the matching free below. Only copy numeric values out of the tree.
+        unsafe {
+            if mpv_get_property(inner.handle, c"demuxer-cache-state".as_ptr(), MPV_FORMAT_NODE, (&mut root as *mut MpvNode).cast()) < 0 {
+                return None;
+            }
+            let result = root.field(c"seekable-ranges").and_then(|ranges| {
+                if ranges.format != MPV_FORMAT_NODE_ARRAY { return None; }
+                let list = ranges.u.list.as_ref()?;
+                let mut end = position;
+                // Ranges may overlap and arrive in any order.
+                for _ in 0..list.num {
+                    let before = end;
+                    for i in 0..list.num {
+                        let range = &*list.values.add(i as usize);
+                        if let (Some(a), Some(b)) = (range.field(c"start"), range.field(c"end"))
+                            && a.format == MPV_FORMAT_DOUBLE && b.format == MPV_FORMAT_DOUBLE
+                            && a.u.double <= end && b.u.double.is_finite()
+                        {
+                            end = end.max(b.u.double);
+                        }
+                    }
+                    if before == end { break; }
+                }
+                (end > position).then_some(end)
+            });
+            mpv_free_node_contents(&mut root);
+            result
+        }
+    }
+
     pub fn status(&self) -> PlayerStatus {
         let inner = self.inner.lock().unwrap();
         if !inner.active {
@@ -660,6 +720,23 @@ impl VideoPlayer {
         }
     }
 
+    /// Initialize the hidden player's output on the same thread as normal rendering.
+    /// No frame is drawn into the visible player's viewport.
+    pub fn prime_renderer(&self, ui: &egui::Ui, rect: egui::Rect, use_opengl: bool) {
+        if self.inner.lock().unwrap().pending_video.is_none() {
+            return;
+        }
+        if use_opengl && !self.wake.gl_failed.load(Ordering::Acquire) {
+            let player = self.clone();
+            ui.painter().add(egui::PaintCallback {
+                rect,
+                callback: Arc::new(eframe::egui_glow::CallbackFn::new(move |_, _| player.init_gl())),
+            });
+        } else {
+            self.init_sw();
+        }
+    }
+
     /// Paint the current video frame into `rect` inside `ui`.
     /// Uses zero-copy OpenGL FBO blitting on `glow` and automatically falls back to software
     /// rendering on `wgpu` or if OpenGL context init fails on a driver.
@@ -678,23 +755,7 @@ impl VideoPlayer {
         }
     }
 
-    fn render_gl(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo) {
-        if !info.viewport.is_finite() {
-            return;
-        }
-        // Use the full unclipped logical viewport so scrolling partially off-screen crops cleanly
-        // via gl.scissor instead of squishing/shrinking the video frame, clamped safely to screen bounds.
-        let ppp = info.pixels_per_point;
-        let max_w = (info.screen_size_px[0] as i32).clamp(1, 4096);
-        let max_h = (info.screen_size_px[1] as i32).clamp(1, 4096);
-        let full_left = (info.viewport.left() * ppp).round() as i32;
-        let full_right = (info.viewport.right() * ppp).round() as i32;
-        let full_top = (info.viewport.top() * ppp).round() as i32;
-        let full_bot = (info.viewport.bottom() * ppp).round() as i32;
-        let w = (full_right - full_left).clamp(1, max_w);
-        let h = (full_bot - full_top).clamp(1, max_h);
-        let full_from_bottom = max_h - full_bot;
-
+    fn init_gl(&self) {
         let mut inner = self.inner.lock().unwrap();
         if matches!(inner.render, RenderBackend::None) {
             let mut gl_init = MpvOpenGlInitParams {
@@ -724,7 +785,27 @@ impl VideoPlayer {
             inner.render = RenderBackend::OpenGl { ctx, target: None };
             Self::start_pending(&mut inner);
         }
+    }
 
+    fn render_gl(&self, gl: &glow::Context, info: &egui::PaintCallbackInfo) {
+        if !info.viewport.is_finite() {
+            return;
+        }
+        // Use the full unclipped logical viewport so scrolling partially off-screen crops cleanly
+        // via gl.scissor instead of squishing/shrinking the video frame, clamped safely to screen bounds.
+        let ppp = info.pixels_per_point;
+        let max_w = (info.screen_size_px[0] as i32).clamp(1, 4096);
+        let max_h = (info.screen_size_px[1] as i32).clamp(1, 4096);
+        let full_left = (info.viewport.left() * ppp).round() as i32;
+        let full_right = (info.viewport.right() * ppp).round() as i32;
+        let full_top = (info.viewport.top() * ppp).round() as i32;
+        let full_bot = (info.viewport.bottom() * ppp).round() as i32;
+        let w = (full_right - full_left).clamp(1, max_w);
+        let h = (full_bot - full_top).clamp(1, max_h);
+        let full_from_bottom = max_h - full_bot;
+
+        self.init_gl();
+        let mut inner = self.inner.lock().unwrap();
         let RenderBackend::OpenGl { ctx, target } = &mut inner.render else { return };
 
         // Ensure offscreen FBO matches viewport size.
@@ -801,11 +882,7 @@ impl VideoPlayer {
         }
     }
 
-    fn render_sw(&self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let ppp = ui.ctx().pixels_per_point();
-        let w = ((rect.width() * ppp).round() as usize).clamp(16, 1920);
-        let h = ((rect.height() * ppp).round() as usize).clamp(16, 1080);
-
+    fn init_sw(&self) {
         let mut inner = self.inner.lock().unwrap();
         if matches!(inner.render, RenderBackend::None) {
             let mut params = [
@@ -824,7 +901,15 @@ impl VideoPlayer {
             inner.render = RenderBackend::Software { ctx, buf: Vec::new(), w: 0, h: 0, tex: None };
             Self::start_pending(&mut inner);
         }
+    }
 
+    fn render_sw(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let ppp = ui.ctx().pixels_per_point();
+        let w = ((rect.width() * ppp).round() as usize).clamp(16, 1920);
+        let h = ((rect.height() * ppp).round() as usize).clamp(16, 1080);
+
+        self.init_sw();
+        let mut inner = self.inner.lock().unwrap();
         let RenderBackend::Software { ctx, buf, w: bw, h: bh, tex } = &mut inner.render else { return };
         let flags = unsafe { mpv_render_context_update(*ctx) };
         let redraw = self.wake.needs_redraw.swap(false, Ordering::AcqRel);

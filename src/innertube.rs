@@ -297,6 +297,8 @@ pub struct PlaybackPlan {
     pub channel_id: String,
     pub duration_secs: u64,
     pub is_live: bool,
+    pub live_dvr: Option<bool>,
+    pub live_margin_secs: u32,
     pub hls_manifest_url: Option<String>,
     /// Single-file H.264 with audio, retained even if another codec wins its tier.
     pub combined: Option<VideoFormat>,
@@ -510,6 +512,12 @@ pub fn extract_playback_plan(resp: &Value, video_id: &str) -> anyhow::Result<Pla
         channel_id,
         duration_secs,
         is_live,
+        live_dvr: details["isLiveDvrEnabled"].as_bool(),
+        live_margin_secs: match details["latencyClass"].as_str() {
+            Some(s) if s.ends_with("ULTRA_LOW") => 4,
+            Some(s) if s.ends_with("_LOW") => 8,
+            _ => 20,
+        },
         hls_manifest_url,
         combined,
         videos,
