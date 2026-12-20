@@ -185,18 +185,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 ui.painter().text(rect.center(), Align2::CENTER_CENTER, "libmpv unavailable", egui::FontId::proportional(16.0), Color32::LIGHT_GRAY);
             }
 
-            // Red YouTube play symbol splash before stream loads, then circular buffering spinner
-            if state.loading_watch && state.plan.is_none() && !state.reconnecting() {
-                paint_yt_splash_logo(ui.painter(), rect.center());
-            } else if !state.reconnecting() && (state.loading_watch || state.status.buffering) {
-                let spin_r = Rect::from_center_size(rect.center(), vec2(44.0, 44.0));
-                ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(150));
-                let mut sp_ui = ui.new_child(egui::UiBuilder::new().max_rect(spin_r));
-                sp_ui.centered_and_justified(|ui| {
-                    ui.add(egui::Spinner::new().size(28.0).color(Color32::WHITE));
-                });
-            }
-
             state.playback_notice(ui, rect);
             // Centered expanding/fading YouTube Play/Pause circle ripple animation (0.45s)
             if let Some((is_play, started)) = state.center_anim {
@@ -300,6 +288,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             let is_live_watch = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
             let is_ended = !is_live_watch
                 && state.status.duration > 1.0
+                && !state.interrupted()
                 && (state.status.eof || state.status.position >= state.status.duration - 0.5);
             if is_ended && paint_end_screen_overlay(ui, rect, state, nav) {
                 overlay_interacted = true;
@@ -1820,9 +1809,6 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 player.paint(ui, rect, use_opengl);
             }
 
-            if !state.reconnecting() && (state.status.buffering || state.loading_watch) {
-                egui::Spinner::new().color(Color32::WHITE).paint_at(ui, Rect::from_center_size(rect.center(), vec2(32.0, 32.0)));
-            }
             state.playback_notice(ui, rect);
             // Centered Play/Pause ripple animation
             if let Some((is_play, started)) = state.center_anim {
@@ -1862,6 +1848,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
             let is_live_fs = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
             let is_ended_fs = !is_live_fs
                 && state.status.duration > 1.0
+                && !state.interrupted()
                 && (state.status.eof || state.status.position >= state.status.duration - 0.5);
             if is_ended_fs && paint_end_screen_overlay(ui, rect, state, &mut nav) {
                 overlay_interacted = true;

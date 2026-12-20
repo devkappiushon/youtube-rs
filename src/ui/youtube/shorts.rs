@@ -109,10 +109,10 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     if state.settings.data_saver {
         state.short_cache.clear();
     } else {
-        let ahead = preload_depth(state.last_net_bps, state.status.buffering || state.error.is_some());
+        let ahead = preload_depth(state.last_net_bps, state.status.buffering || state.recovery.waiting() || state.error.is_some());
         state.short_cache.update(&state.shorts.videos[state.shorts_idx + 1..], backend, target, ahead);
     }
-    if state.status.eof
+    if state.status.eof && !state.interrupted()
         && let Some(player) = &state.player
     {
         let _ = player.seek_abs(0.0);
@@ -245,15 +245,6 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
 
     watch::paint_seek_feedback(ui, vid_rect, &mut state.seek_anim, now_s);
     state.playback_notice(ui, vid_rect);
-    if (state.status.buffering || state.loading_watch || state.status.video_w == 0)
-        && state.error.is_none() && !state.reconnecting()
-    {
-        ui.painter().circle_filled(vid_rect.center(), 24.0, Color32::from_black_alpha(155));
-        let spinner = Rect::from_center_size(vid_rect.center(), vec2(32.0, 32.0));
-        egui::Spinner::new().color(Color32::WHITE).paint_at(ui, spinner);
-        ui.interact(spinner, ui.scope_id().with("shorts-buffering"), Sense::hover()).on_hover_text(crate::tr!("yt-buffering"));
-    }
-
     // ---- Thin interactive red progress bar along bottom edge of video
     let dur = state.status.duration.max(1.0);
     let frac = (state.status.position / dur).clamp(0.0, 1.0) as f32;

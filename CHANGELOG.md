@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Watch and Shorts now show buffering when playback stops advancing. During a connection loss, automatic retries wait for YouTube to respond and resume from the last playback position when possible.
+
 - Active, visible YouTube playback now requests that the display stay on. Pausing or minimizing releases the video display request.
 - Live controls estimate delay using buffered seek ranges and playback time. Go live seeks when possible and reopens the stream otherwise. After a network stall, streams without DVR can catch up automatically if you were watching live.
 - Shorts reuses pending requests and recent descriptions. A second muted player prepares the next clip when resources allow. Windows and Linux reduce preloading when available memory is low.

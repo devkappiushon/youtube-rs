@@ -597,6 +597,7 @@ impl YoutubeState {
         if let Some(p) = &self.player {
             let _ = p.load(&path_str, None, None, 0.0);
         }
+        self.recovery = Default::default();
         self.active_video_id = Some(vid_key.clone());
         self.loading_watch = false;
         self.error = None;
@@ -856,7 +857,7 @@ impl YoutubeState {
                 (self.last_net_bps * 3 + self.status.cache_speed_bps) / 4
             };
         }
-        if !shorts && self.status.eof && !self.eof_handled && self.status.duration > 1.0 {
+        if !shorts && self.status.eof && !self.interrupted() && !self.eof_handled && self.status.duration > 1.0 {
             self.eof_handled = true;
             if let Some(next_id) = self.next_video_id() {
                 self.pending_watch = Some(next_id);
@@ -866,7 +867,7 @@ impl YoutubeState {
         if self.status.paused {
             return;
         }
-        if self.auto_quality && !self.fallback_playing && self.local_short.is_none() && !self.loading_watch
+        if self.auto_quality && self.recovery.allow_quality_change() && !self.fallback_playing && self.local_short.is_none() && !self.loading_watch
             && let Some(plan) = &self.plan
             && !plan.is_live && !plan.videos.is_empty()
             && let Some(index) = self.quality_change.update(now_inst, &self.status, self.active_quality_idx, plan, self.auto_target_height())
@@ -1977,21 +1978,6 @@ fn paint_yt_cc_icon(painter: &egui::Painter, c: egui::Pos2, active: bool) {
 fn yt_icon(ui: &Ui, center: egui::Pos2, size: f32, uri: &'static str, bytes: &'static [u8], color: Color32) {
     let rect = Rect::from_center_size(center, Vec2::splat(size));
     egui::Image::from_bytes(uri, bytes).tint(color).paint_at(ui, rect);
-}
-
-/// Paint YouTube's centered red rounded-rectangle play logo shown before the video loader starts.
-fn paint_yt_splash_logo(painter: &egui::Painter, center: egui::Pos2) {
-    let r = Rect::from_center_size(center, vec2(68.0, 48.0));
-    painter.rect_filled(r, CornerRadius::same(13), Color32::from_rgb(255, 0, 51));
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            pos2(center.x - 8.0, center.y - 11.0),
-            pos2(center.x - 8.0, center.y + 11.0),
-            pos2(center.x + 12.0, center.y),
-        ],
-        Color32::WHITE,
-        egui::Stroke::NONE,
-    ));
 }
 
 /// Draw YouTube's crisp white wide-rectangle Theater mode icon with subtle inward/outward arrows.
