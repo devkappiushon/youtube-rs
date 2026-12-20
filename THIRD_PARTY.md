@@ -8,3 +8,11 @@ The accompanying THIRD_PARTY.txt lists Cargo packages, declared licenses, upstre
 | GTK and WebKitGTK | Linux system libraries | [GTK](https://www.gtk.org/), [WebKit](https://webkit.org/) |
 
 Before public distribution, review missing notices in the inventory, native library licenses, fonts, icons and the corresponding source for the exact bundled versions. The inventory alone does not establish redistribution rights.
+
+## Source and assets
+
+- The desktop app derives from [ytm-rs](https://github.com/grapedjuice/ytm-rs). See [NOTICE](NOTICE) and [LICENSE](LICENSE).
+- [Font notices](assets/fonts/) cover DM Sans, Figtree, Google Sans Flex, Instrument Sans, Inter and Lucide. The website also distributes the [Inter license](site/public/fonts/LICENSE-inter.txt).
+- The embedded [yt-dlp EJS](https://github.com/yt-dlp/ejs) files carry Unlicense headers. The library bundle also contains Meriyah and Astring notices. See the [bundle header](assets/ejs/yt.solver.lib.min.js) and [source notes](src/jsc.rs).
+- Depending on the machine and action, the app can fetch [yt-dlp](https://github.com/yt-dlp/yt-dlp), [QuickJS](https://github.com/quickjs-ng/quickjs), [Node.js](https://nodejs.org/) or [FFmpeg](https://github.com/eugeneware/ffmpeg-static) separately. Check each artifact's terms before bundling or mirroring it.
+- Verify the origin and redistribution rights for the app icon, player glyphs, theme artwork and screenshots separately. See [branding](TRADEMARK.md).

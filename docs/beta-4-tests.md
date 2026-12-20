@@ -119,3 +119,35 @@ Make one copy per platform and package. Start with the smoke checks. Use a test 
 ## Reporting
 
 For each failure, record its ID, exact steps, expected and actual result, reproducibility, and a redacted screenshot or relevant log excerpt. Do not share tokens, cookies, account emails or private URLs. Report crashes, unexpected data sharing, data loss or installation failures first.
+
+## Next development build — keyboard regression checks
+
+- Focus the app outside a text field. Press Ctrl+B twice on Home and again on Watch. Check that the sidebar collapses and returns on Home and the overlay drawer opens and closes on Watch.
+- Press Ctrl+Shift+Y twice. Check that Music opens, video playback stops and video Home returns without overlapping audio. Use Command instead of Ctrl on macOS.
+- Open a regular video and press Alt+P (Option+P on macOS). Focus another window and check that the compact player stays above it. Focus the player again and repeat the shortcut to restore. Test Escape, maximized and fullscreen entry separately.
+- Record original and restored dimensions and display scaling. A headless native Wayland test restored the Watch view at a smaller size. Verify the actual compositor and X11 separately. Window stacking depends on compositor support.
+- Repeat with a search field or dialog active. Window shortcuts should leave the current task alone.
+
+## Next development build — Windows Watch regression
+
+- [ ] W01 Start from a fully closed app. Open the previously failing Bandai Namco Filmworks trailer directly, before visiting Shorts or hovering over a preview. Verify the first frame, audio and advancing timeline for 60 seconds.
+- [ ] W02 Repeat after playing a Short. Compare startup with W01. Repeat signed out and signed in, then try a second unrelated video.
+- [ ] W03 Open a previously downloaded local video immediately after launch. Confirm a visible image and advancing playback. Repeat with hardware decoding disabled.
+- [ ] W04 Interrupt the connection long enough to drain the buffer. Reconnect and check that the current title, position, speed and audio remain correct. If the failure message appears, check that Try again resumes without requiring a restart.
+- [ ] W05 Switch videos during recovery. Verify the previous stream never replaces the new one and audio never overlaps. Check that a live broadcast still opens and manual quality selection still works.
+
+For failures, record package type, OS, GPU, renderer, hardware decoding, time to failure and whether the problem occurs before or after Shorts. Share only redacted retry messages. Exclude cookies, signed URLs and profile files.
+
+## Windows regression checks after playback.3
+
+- [ ] W06 With the same five-minute display timeout, play a regular video for seven minutes without touching the mouse or keyboard. Repeat with a live stream. Picture and audio should continue. Pause and verify the normal idle timeout applies again.
+- [ ] W07 Pause live playback for 30 seconds. Resume and check that the estimated delay remains visible unless playback caught up. Select Go live and compare with a fresh stream. Repeat in fullscreen and the mini-player.
+- [ ] W08 Hover over the mini-player, then pause it. Check for one set of controls. Try expand, fullscreen, mute, play and close.
+- [ ] W09 With Data saver off, advance through 20 Shorts at a steady pace, then repeat rapidly. Count waits longer than one second. Check titles and channels against the playing clip, including 4:5 clips. Open the full description on a few clips.
+- [ ] W10 Briefly interrupt the network after several clips preload. Check whether already prepared clips still start. Reconnect, then leave Shorts and check temporary files are released.
+- [ ] W11 Change volume, mute and playback speed, then advance one clip at a time. Check for silence from the upcoming clip and verify the settings after each transition. Skip several clips quickly and scroll back. Verify that the title, comments and audio match the visible clip.
+- [ ] W12 Compare a stream with DVR and one without. On a non-DVR stream, interrupt the network briefly while watching live and check for recovery. Repeat after an intentional pause. Resuming a DVR stream should preserve the delay until you select Go live.
+- [ ] W13 Turn Data saver on while scrolling. Verify that upcoming downloads stop and the current clip continues. Check the temporary folder after leaving Shorts. Return with Data saver off and verify preloading resumes.
+- [ ] W14 Play a regular video, note the time, and disconnect Wi-Fi for ten seconds. If the buffer lasts longer, repeat until playback stops. Check for a centered spinner with no background or text. Reconnect without pressing Try again. Verify playback continues near the stopped position and the loader disappears. Repeat in fullscreen.
+- [ ] W15 Repeat W14 on a streaming Short with Data saver enabled to avoid preloaded clips. Check that a mid-clip interruption does not restart the loop. Verify a completed Short still loops. Repeat while switching to another Short before reconnecting. Only the selected clip should resume.
+- [ ] W16 Pause while buffering, reconnect, and wait ten seconds. Verify playback stays paused until you press Play. Repeat with captions and a custom speed and verify both survive recovery. Try a longer outage. If automatic retries fail, check the Try again button.

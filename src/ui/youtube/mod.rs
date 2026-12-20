@@ -97,12 +97,15 @@ pub struct YoutubeState {
     pub shorts_idx: usize,
     pub shorts_comments_open: bool,
     recovery: recovery::Recovery,
+    fallback_playing: bool,
+    live: live::LiveClock,
     short_cache: short_cache::Cache,
+    selection: Option<short_cache::Selection>,
     local_short: Option<short_cache::Media>,
     quality_change: short_cache::QualityChange,
     pub shorts_last_wheel: f64,
     pub os_pip: bool,
-    pub pre_pip_size: Option<Vec2>,
+    pub pre_pip_window: Option<(Vec2, bool)>,
     pub osd: Option<(String, f64)>,
     pub volume_osd: Option<(u32, bool, f64)>,
     pub last_mouse_pos: Option<egui::Pos2>,
@@ -302,12 +305,15 @@ impl Default for YoutubeState {
             shorts_idx: 0,
             shorts_comments_open: false,
             recovery: Default::default(),
+            fallback_playing: false,
+            live: Default::default(),
             short_cache: Default::default(),
+            selection: None,
             local_short: None,
             quality_change: Default::default(),
             shorts_last_wheel: 0.0,
             os_pip: false,
-            pre_pip_size: None,
+            pre_pip_window: None,
             osd: None,
             volume_osd: None,
             last_mouse_pos: None,
@@ -454,8 +460,17 @@ impl YoutubeState {
         self.hover_player = None;
         self.hover_idle_since = None;
         self.last_status_poll = None;
-        self.status = PlayerStatus::default();
+        let previous = std::mem::take(&mut self.status);
+        if !self.settings.data_saver && self.short_cache.session_matches(backend.shorts_session())
+            && let Some(watch) = self.watch.as_ref()
+            && watch.video_id != video_id
+            && self.shorts.videos.iter().any(|v| v.video_id == watch.video_id)
+        {
+            self.short_cache.remember(watch);
+        }
+        self.live = Default::default();
         self.recovery = Default::default();
+        self.fallback_playing = false;
         self.refresh_resume_at = None;
         self.active_video_id = Some(video_id.to_owned());
         self.watch = None;
@@ -490,25 +505,7 @@ impl YoutubeState {
         self.error = None;
         self.local_short = None;
         self.quality_change = Default::default();
-        if let Some(short_cache::Prepared { plan, watch, media }) = self.short_cache.take(video_id, backend) {
-            self.watch = watch;
-            self.loading_watch = false;
-            if let Some(media) = media.filter(|_| !self.settings.data_saver) {
-                self.last_net_bps = media.throughput;
-                self.local_short = Some(media);
-            }
-            self.active_quality_idx = match &self.local_short {
-                Some(media) if self.auto_quality => media.index,
-                _ => plan.pick_quality_index(self.target_height()),
-            };
-            self.plan = Some(std::sync::Arc::new(plan));
-            self.start_current_plan(0.0);
-        } else {
-            backend.request(Req::YtPlaybackPlan(video_id.to_owned()));
-        }
-        if self.watch.is_none() {
-            backend.request(Req::YtWatch(video_id.to_owned()));
-        }
+        self.select_short(video_id, backend, previous);
         backend.request(Req::YtDislikes(video_id.to_owned()));
         backend.request(Req::Segments { video_id: video_id.to_owned() });
         if self.settings.dearrow {
@@ -531,6 +528,7 @@ impl YoutubeState {
     }
 
     pub fn release_shorts(&mut self) {
+        self.selection = None;
         self.short_cache.clear();
         self.local_short = None;
     }
@@ -599,6 +597,7 @@ impl YoutubeState {
         if let Some(p) = &self.player {
             let _ = p.load(&path_str, None, None, 0.0);
         }
+        self.recovery = Default::default();
         self.active_video_id = Some(vid_key.clone());
         self.loading_watch = false;
         self.error = None;
@@ -746,7 +745,7 @@ impl YoutubeState {
         let _ = player.set_muted(self.hover_muted);
         let res = if plan.is_live {
             if let Some(hls) = &plan.hls_manifest_url {
-                player.load(hls, None, Some(crate::innertube::UA), 0.0)
+                player.load(hls, None, Some(plan.user_agent), 0.0)
             } else {
                 Err(anyhow::anyhow!("no HLS manifest for hover live stream"))
             }
@@ -755,9 +754,9 @@ impl YoutubeState {
             let idx = plan.pick_quality_index(480);
             let vid = &plan.videos[idx];
             let aud = plan.best_audio.as_ref().map(|a| a.url.as_str());
-            player.load(&vid.url, aud, Some(crate::innertube::UA), 0.0)
+            player.load(&vid.url, aud, Some(plan.user_agent), 0.0)
         } else if let Some(hls) = &plan.hls_manifest_url {
-            player.load(hls, None, Some(crate::innertube::UA), 0.0)
+            player.load(hls, None, Some(plan.user_agent), 0.0)
         } else {
             Err(anyhow::anyhow!("no playable hover stream"))
         };
@@ -804,7 +803,34 @@ impl YoutubeState {
 
     /// Poll `libmpv` status (throttled to ~15 Hz to avoid per-frame FFI/mutex contention),
     /// run SponsorBlock auto-skip, and advance queue/autoplay on EOF.
-    pub fn tick(&mut self, shorts: bool) {
+    pub fn tick(&mut self, shorts: bool, backend: &Backend, ctx: &egui::Context) {
+        if self.selection.is_some() {
+            self.poll_short(backend);
+            if self.selection.is_some() {
+                ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            }
+        }
+        if (self.live.restart || self.live.recover) && self.plan.as_ref().is_some_and(|p| p.is_live)
+            && let Some(player) = &self.player
+        {
+            let manual = self.live.restart;
+            self.live.restart = false;
+            self.live.recover = false;
+            let status = player.status();
+            if manual || !status.paused {
+                if manual {
+                    let _ = player.set_speed(1.0);
+                }
+                if let Some(target) = self.live.seek_target(player.seekable_end(status.position), status.position)
+                    && player.seek_abs(target).is_ok() && player.set_paused(false).is_ok()
+                {
+                    self.live = Default::default();
+                } else {
+                    self.start_current_plan(0.0);
+                }
+                return;
+            }
+        }
         if !shorts {
             self.short_cache.clear();
         }
@@ -817,6 +843,10 @@ impl YoutubeState {
         }
         self.last_status_poll = Some(now_inst);
         self.status = player.status();
+        if let Some(plan) = self.plan.as_ref().filter(|plan| plan.is_live) {
+            let end = self.live.needs_range(now_inst).then(|| player.seekable_end(self.status.position)).flatten();
+            self.live.update(now_inst, &self.status, end, f64::from(plan.live_margin_secs), plan.live_dvr);
+        }
         if !self.status.active {
             return;
         }
@@ -827,7 +857,7 @@ impl YoutubeState {
                 (self.last_net_bps * 3 + self.status.cache_speed_bps) / 4
             };
         }
-        if !shorts && self.status.eof && !self.eof_handled && self.status.duration > 1.0 {
+        if !shorts && self.status.eof && !self.interrupted() && !self.eof_handled && self.status.duration > 1.0 {
             self.eof_handled = true;
             if let Some(next_id) = self.next_video_id() {
                 self.pending_watch = Some(next_id);
@@ -837,7 +867,7 @@ impl YoutubeState {
         if self.status.paused {
             return;
         }
-        if self.auto_quality && self.local_short.is_none() && !self.loading_watch
+        if self.auto_quality && self.recovery.allow_quality_change() && !self.fallback_playing && self.local_short.is_none() && !self.loading_watch
             && let Some(plan) = &self.plan
             && !plan.is_live && !plan.videos.is_empty()
             && let Some(index) = self.quality_change.update(now_inst, &self.status, self.active_quality_idx, plan, self.auto_target_height())
@@ -905,17 +935,10 @@ impl YoutubeState {
             }
             Resp::YtShorts { page, append } => {
                 self.loading_feed = false;
-                if *append {
-                    append_unique(&mut self.shorts, page);
-                    // Bound feed metadata while keeping a substantial back-scroll history.
-                    let discard = self.shorts_idx.saturating_sub(200).min(self.shorts.videos.len());
-                    self.shorts.videos.drain(..discard);
-                    self.shorts_idx -= discard;
-                } else {
+                if !append {
                     self.last_continuation = None;
-                    self.shorts_idx = 0;
-                    self.shorts = page.clone();
                 }
+                shorts::merge_feed(&mut self.shorts, &mut self.shorts_idx, page);
                 true
             }
             Resp::YtGuide(channels) => {
@@ -1063,7 +1086,7 @@ impl YoutubeState {
             Resp::YtPlaybackFailed(id) => {
                 if self.active_video_id.as_ref() == Some(id) && self.loading_watch {
                     self.loading_watch = false;
-                    self.error = Some(crate::tr!("yt-playback-failed").into());
+                    self.error = Some(crate::tr!("yt-playback-lookup-failed").into());
                 }
                 true
             }
@@ -1289,9 +1312,18 @@ impl YoutubeState {
     }
 
     fn start_current_plan(&mut self, start_secs: f64) {
+        self.load_plan(start_secs, None);
+    }
+
+    fn load_plan(&mut self, start_secs: f64, fallback: Option<recovery::Fallback>) {
+        self.live = Default::default();
+        self.fallback_playing = fallback.is_some();
+        if let Some(source) = fallback {
+            log::warn!("Trying alternate video stream: {source:?}");
+        }
         let Some(player) = &self.player else { return };
         let Some(plan) = &self.plan else { return };
-        let res = if plan.is_live {
+        let res = if plan.is_live || fallback == Some(recovery::Fallback::Hls) {
             let hls_cap = if self.auto_quality {
                 match self.auto_target_height() {
                     h if h >= 1080 => "max",
@@ -1310,11 +1342,16 @@ impl YoutubeState {
             };
             let _ = player.set_hls_bitrate(hls_cap);
             if let Some(hls) = &plan.hls_manifest_url {
-                player.load(hls, None, Some(crate::innertube::UA), 0.0)
+                player.load(hls, None, Some(plan.user_agent), if plan.is_live { 0.0 } else { start_secs })
             } else {
                 Err(anyhow::anyhow!("no HLS manifest for live stream"))
             }
-        } else if let Some(vid) = plan.videos.get(self.active_quality_idx) {
+        } else if let Some(video) = plan.combined.as_ref().filter(|_| fallback == Some(recovery::Fallback::Combined)) {
+            player.load(&video.url, None, Some(plan.user_agent), start_secs)
+        } else if let Some(vid) = match fallback {
+            Some(recovery::Fallback::Codec(index)) => plan.alternate_videos.get(index),
+            _ => plan.videos.get(self.active_quality_idx),
+        } {
             log::info!("mpv: loading {} ({}) at {:.1}s", vid.label, vid.codec.label(), start_secs);
             let aud = plan
                 .audios
@@ -1326,16 +1363,16 @@ impl YoutubeState {
                 player.load(&video, audio.as_deref(), None, start_secs)
             } else {
                 self.local_short = None;
-                player.load(&vid.url, aud, Some(crate::innertube::UA), start_secs)
+                player.load(&vid.url, aud, Some(plan.user_agent), start_secs)
             }
         } else if let Some(hls) = &plan.hls_manifest_url {
-            player.load(hls, None, Some(crate::innertube::UA), start_secs)
+            player.load(hls, None, Some(plan.user_agent), start_secs)
         } else {
             Err(anyhow::anyhow!("no playable stream in plan"))
         };
         if let Err(e) = res {
             log::error!("libmpv load failed: {e:#}");
-            self.error = Some(e.to_string());
+            self.error = Some(crate::tr!("yt-playback-open-failed").into());
         } else {
             self.error = None;
         }
@@ -1364,6 +1401,7 @@ mod feed;
 mod miniplayer;
 mod modals;
 mod shorts;
+mod live;
 mod short_cache;
 mod recovery;
 mod watch;
@@ -1940,21 +1978,6 @@ fn paint_yt_cc_icon(painter: &egui::Painter, c: egui::Pos2, active: bool) {
 fn yt_icon(ui: &Ui, center: egui::Pos2, size: f32, uri: &'static str, bytes: &'static [u8], color: Color32) {
     let rect = Rect::from_center_size(center, Vec2::splat(size));
     egui::Image::from_bytes(uri, bytes).tint(color).paint_at(ui, rect);
-}
-
-/// Paint YouTube's centered red rounded-rectangle play logo shown before the video loader starts.
-fn paint_yt_splash_logo(painter: &egui::Painter, center: egui::Pos2) {
-    let r = Rect::from_center_size(center, vec2(68.0, 48.0));
-    painter.rect_filled(r, CornerRadius::same(13), Color32::from_rgb(255, 0, 51));
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            pos2(center.x - 8.0, center.y - 11.0),
-            pos2(center.x - 8.0, center.y + 11.0),
-            pos2(center.x + 12.0, center.y),
-        ],
-        Color32::WHITE,
-        egui::Stroke::NONE,
-    ));
 }
 
 /// Draw YouTube's crisp white wide-rectangle Theater mode icon with subtle inward/outward arrows.

@@ -10,6 +10,40 @@ mod layout;
 mod description;
 mod settings;
 
+pub(super) fn merge_feed(feed: &mut FeedPage, index: &mut usize, page: &FeedPage) {
+    // Explicit refresh clears the queue first. Otherwise keep the current clip,
+    // including any navigation that happened while a page was in flight.
+    append_unique(feed, page);
+    let discard = index.saturating_sub(200).min(feed.videos.len());
+    feed.videos.drain(..discard);
+    *index -= discard;
+}
+
+fn preload_depth(bps: u64, stalled: bool) -> usize {
+    match bps {
+        _ if stalled => 0,
+        0 => 2,
+        1..250_000 => 0,
+        250_000..600_000 => 1,
+        600_000..1_500_000 => 3,
+        _ => short_cache::AHEAD,
+    }
+}
+
+fn wheel_step(events: &[egui::Event], pointer: Option<egui::Pos2>, bounds: Rect, panel: Option<Rect>) -> isize {
+    let Some(pos) = pointer else { return 0 };
+    if !bounds.contains(pos) || panel.is_some_and(|rect| rect.contains(pos)) {
+        return 0;
+    }
+    events.iter().find_map(|event| {
+        let egui::Event::MouseWheel { delta, modifiers, source, .. } = event else { return None };
+        if modifiers.any() || *source == egui::MouseWheelSource::Momentum || delta.y.abs() <= delta.x.abs() {
+            return None;
+        }
+        Some(if delta.y < 0.0 { 1 } else { -1 })
+    }).unwrap_or(0)
+}
+
 pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_opengl: bool) -> YtNav {
     let mut nav = YtNav::None;
     if state.shorts.videos.is_empty() {
@@ -32,24 +66,17 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         state.shorts_idx = 0;
     }
 
-    // Keyboard shortcuts & debounced mouse-wheel scroll switch Shorts (real YouTube behavior).
     let now_s = ui.input(|i| i.time);
-    if !ui.ctx().egui_wants_keyboard_input() && !ui.ctx().any_popup_open() && state.save_dialog.is_none() {
+    let can_navigate = !ui.ctx().any_popup_open() && state.save_dialog.is_none()
+        && !state.share_open && !state.shortcuts_open;
+    if can_navigate && !ui.ctx().text_edit_focused() {
         ui.input(|i| {
-            let wheel_y = i.smooth_scroll_delta.y;
-            if now_s - state.shorts_last_wheel > 0.35 && !state.shorts_comments_open && !state.show_desc {
-                if wheel_y < -28.0 && state.shorts_idx + 1 < total {
-                    state.shorts_idx += 1;
-                    state.shorts_last_wheel = now_s;
-                } else if wheel_y > 28.0 && state.shorts_idx > 0 {
-                    state.shorts_idx -= 1;
-                    state.shorts_last_wheel = now_s;
-                }
-            }
             if i.key_pressed(egui::Key::ArrowDown) && state.shorts_idx + 1 < total {
                 state.shorts_idx += 1;
+                state.shorts_last_wheel = now_s;
             } else if i.key_pressed(egui::Key::ArrowUp) && state.shorts_idx > 0 {
                 state.shorts_idx -= 1;
+                state.shorts_last_wheel = now_s;
             }
             if let Some(player) = &state.player {
                 if i.key_pressed(egui::Key::Space) || i.key_pressed(egui::Key::K) {
@@ -74,22 +101,18 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         });
     }
 
-    let current = state.shorts.videos[state.shorts_idx].clone();
+    let mut current = state.shorts.videos[state.shorts_idx].clone();
     if state.active_video_id.as_deref() != Some(current.video_id.as_str()) {
         state.open_watch(&current.video_id, backend);
     }
     let target = state.target_height();
-    let ahead = match state.last_net_bps {
-        _ if state.settings.data_saver || state.status.buffering || state.error.is_some() => 0,
-        0 => 1,
-        1..250_000 => 0,
-        250_000..600_000 => 1,
-        600_000..1_500_000 => 3,
-        _ => short_cache::AHEAD,
-    };
-    let end = (state.shorts_idx + 1 + ahead).min(total);
-    state.short_cache.update(&state.shorts.videos[state.shorts_idx + 1..end], backend, target, state.loading_watch);
-    if state.status.eof
+    if state.settings.data_saver {
+        state.short_cache.clear();
+    } else {
+        let ahead = preload_depth(state.last_net_bps, state.status.buffering || state.recovery.waiting() || state.error.is_some());
+        state.short_cache.update(&state.shorts.videos[state.shorts_idx + 1..], backend, target, ahead);
+    }
+    if state.status.eof && !state.interrupted()
         && let Some(player) = &state.player
     {
         let _ = player.seek_abs(0.0);
@@ -109,7 +132,28 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     };
     let panel_open = state.shorts_comments_open || state.show_desc;
     let layout = layout::Layout::allocate(ui, aspect, panel_open);
+    // Reserve wheel events inside the panel for the comments/description
+    // scroll area. Outside it a wheel notch still navigates the feed.
+    if can_navigate {
+        let bounds = ui.clip_rect().intersect(ui.max_rect());
+        let step = ui.input(|i| wheel_step(&i.events, i.pointer.hover_pos(), bounds, panel_open.then_some(layout.panel)));
+        if step != 0 {
+            ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+            let ready = now_s - state.shorts_last_wheel > 0.35;
+            state.shorts_last_wheel = now_s;
+            let next = state.shorts_idx.saturating_add_signed(step).min(total - 1);
+            if ready && next != state.shorts_idx {
+                state.shorts_idx = next;
+                let id = state.shorts.videos[next].video_id.clone();
+                state.open_watch(&id, backend);
+                ui.ctx().request_discard("Short changed");
+                ui.ctx().request_repaint();
+                return nav;
+            }
+        }
+    }
     let vid_rect = layout.video;
+    state.warm_next(ui, vid_rect, use_opengl);
     let vid_w = vid_rect.width();
     let vid_resp = ui.interact(vid_rect, egui::Id::unique("yt-shorts-surface"), Sense::click());
 
@@ -201,15 +245,6 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
 
     watch::paint_seek_feedback(ui, vid_rect, &mut state.seek_anim, now_s);
     state.playback_notice(ui, vid_rect);
-    if (state.status.buffering || state.loading_watch || state.status.video_w == 0)
-        && state.error.is_none() && !state.reconnecting()
-    {
-        ui.painter().circle_filled(vid_rect.center(), 24.0, Color32::from_black_alpha(155));
-        let spinner = Rect::from_center_size(vid_rect.center(), vec2(32.0, 32.0));
-        egui::Spinner::new().color(Color32::WHITE).paint_at(ui, spinner);
-        ui.interact(spinner, ui.scope_id().with("shorts-buffering"), Sense::hover()).on_hover_text(crate::tr!("yt-buffering"));
-    }
-
     // ---- Thin interactive red progress bar along bottom edge of video
     let dur = state.status.duration.max(1.0);
     let frac = (state.status.position / dur).clamp(0.0, 1.0) as f32;
@@ -235,6 +270,19 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     }
 
     let details_rect = layout.details;
+    // Reel sequence cards often contain only an ID and thumbnail. The player
+    // response already has the title and author before Watch details arrive.
+    if let Some(plan) = state.plan.as_ref().filter(|p| p.video_id == current.video_id) {
+        if current.title.is_empty() {
+            current.title.clone_from(&plan.title);
+        }
+        if current.channel_name.is_empty() {
+            current.channel_name.clone_from(&plan.author);
+        }
+        if current.channel_id.is_none() && !plan.channel_id.is_empty() {
+            current.channel_id = Some(plan.channel_id.clone());
+        }
+    }
     let watch_info = state.watch.clone();
     let mut det_ui = ui.new_child(egui::UiBuilder::new().max_rect(details_rect));
     det_ui.shrink_clip_rect(details_rect);
@@ -348,7 +396,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
     });
 
     // Auto-fetch more Shorts when approaching the end of the loaded list.
-    if state.shorts_idx + short_cache::AHEAD + 1 >= total
+    if state.shorts_idx + 2 * short_cache::AHEAD + 1 >= total
         && !state.loading_feed
         && let Some(tok) = state.shorts.continuation.clone()
         && state.last_continuation.as_deref() != Some(tok.as_str())
@@ -383,6 +431,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         let next_id = state.shorts.videos[state.shorts_idx].video_id.clone();
         state.open_watch(&next_id, backend);
         ui.ctx().request_repaint();
+        return nav;
     }
 
     let can_dn = state.shorts_idx + 1 < total;
@@ -407,6 +456,7 @@ pub fn show_shorts_player(ui: &mut Ui, state: &mut YoutubeState, backend: &Backe
         let next_id = state.shorts.videos[state.shorts_idx].video_id.clone();
         state.open_watch(&next_id, backend);
         ui.ctx().request_repaint();
+        return nav;
     }
 
     if panel_open != (state.shorts_comments_open || state.show_desc) {
@@ -612,6 +662,44 @@ fn shorts_icon_btn(ui: &mut Ui, uri: &'static str, bytes: &'static [u8], label: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preload_depth_backs_off_on_slow_connections() {
+        assert_eq!(preload_depth(0, false), 2);
+        assert_eq!(preload_depth(90_000, false), 0);
+        assert_eq!(preload_depth(2_000_000, false), 6);
+        assert_eq!(preload_depth(2_000_000, true), 0);
+    }
+
+    #[test]
+    fn late_recommendations_keep_the_clicked_short_and_deduplicate() {
+        let card = |id: &str| VideoCard { video_id: id.into(), ..Default::default() };
+        let mut feed = FeedPage { videos: vec![card("dune")], ..Default::default() };
+        let mut idx = 0;
+        let page = FeedPage { videos: vec![card("dogs"), card("dune")], ..Default::default() };
+        merge_feed(&mut feed, &mut idx, &page);
+        assert_eq!(feed.videos[idx].video_id, "dune");
+        assert_eq!(feed.videos.len(), 2);
+        idx = 1;
+        merge_feed(&mut feed, &mut idx, &page);
+        assert_eq!(feed.videos[idx].video_id, "dogs");
+    }
+
+    #[test]
+    fn comments_own_only_wheel_events_over_the_panel() {
+        let bounds = Rect::from_min_max(pos2(0., 0.), pos2(900., 600.));
+        let panel = Rect::from_min_max(pos2(550., 0.), pos2(840., 600.));
+        let events = [egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Line, delta: vec2(0., -1.),
+            phase: egui::TouchPhase::Move, modifiers: egui::Modifiers::NONE,
+            source: egui::MouseWheelSource::Unknown,
+        }];
+        let step = |x| wheel_step(&events, Some(pos2(x, 200.)), bounds, Some(panel));
+        assert_eq!(step(200.), 1);
+        assert_eq!(step(700.), 0);
+        assert_eq!(step(870.), 1);
+        assert_eq!(step(-10.), 0);
+    }
 
     #[test]
     fn long_channel_leaves_room_for_subscription() {

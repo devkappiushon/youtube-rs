@@ -106,8 +106,9 @@ shorts-description-loading = Loading description…
 
 yt-data-saver = Data saver
 yt-data-saver-note = For metered connections, turn off Shorts preloading and limit automatic quality to 480p.
-yt-playback-failed = Video unavailable. Check your connection or try another video.
-yt-reconnecting = Reconnecting…
+yt-playback-failed = Playback stalled. The player couldn't reconnect.
+yt-playback-lookup-failed = No playable stream was found for this video.
+yt-playback-open-failed = The player couldn't open the video stream.
 yt-retry = Try again
 yt-no-shorts = No Shorts available
 yt-prev-short = Previous Short (↑)
@@ -116,6 +117,13 @@ yt-play-key = Play (K)
 yt-pause-key = Pause (K)
 yt-mute-key = Mute or unmute (M)
 yt-short-comments = Comments (C)
-yt-buffering = Buffering…
 yt-short-save = Save
 yt-short-dislike = Dislike
+yt-key-pin = Always-on-top window
+yt-key-sidebar = Toggle sidebar
+yt-key-switch = YouTube / Music
+
+yt-share-activity = Include me in the website’s online count
+yt-share-activity-desc = Send a random session ID every 45 seconds while the app is open. Paused in Incognito and when hidden in the tray. No account or viewing details.
+yt-live-edge = ● LIVE
+yt-go-live = Go live

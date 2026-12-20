@@ -80,6 +80,7 @@ impl DownloadQuality {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct YtSettings {
+    pub share_activity: bool,
     // Time management
     pub data_saver: bool,
     pub shorts_limit_enabled: bool,
@@ -124,6 +125,7 @@ impl Default for YtSettings {
     fn default() -> Self {
         Self {
             data_saver: false,
+            share_activity: false,
             shorts_limit_enabled: false,
             shorts_limit_mins: 60,
             notif_desktop: false,
@@ -839,6 +841,7 @@ fn show_privacy_tab(app: &mut App, ui: &mut Ui) -> bool {
                 app.yt.incognito = inc;
                 app.backend.set_yt_incognito(inc);
             }
+            dirty |= toggle_setting_row(ui, crate::tr!("yt-share-activity"), crate::tr!("yt-share-activity-desc"), &mut app.yt.settings.share_activity);
         });
     });
 

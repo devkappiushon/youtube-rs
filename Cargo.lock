@@ -8157,7 +8157,7 @@ dependencies = [
 
 [[package]]
 name = "youtube-rs"
-version = "0.5.0-beta.4"
+version = "0.5.0-beta.4.playback.5"
 dependencies = [
  "anyhow",
  "base64 0.22.1",

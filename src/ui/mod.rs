@@ -55,6 +55,7 @@ mod wheel;
 mod widgets;
 mod youtube;
 mod yt_settings;
+mod app_activity;
 pub use youtube::{YoutubeState, YtPage};
 
 use std::collections::{HashMap, HashSet};
@@ -490,6 +491,7 @@ pub struct App {
     backend: Backend,
     yt: YoutubeState,
     yt_repaint_bound: bool,
+    app_activity: app_activity::Activity,
     pub(super) music_mode: bool,
     audio: AudioHandle,
     ch: Channels,
@@ -1215,6 +1217,7 @@ impl App {
             backend,
             yt,
             yt_repaint_bound: false,
+            app_activity: Default::default(),
             music_mode: get("music_mode").is_some_and(|v| v == "1"),
             audio,
             ch,
@@ -1778,8 +1781,8 @@ impl App {
                 self.yt.last_continuation = None;
             }
             Page::YouTube(YtPage::Shorts) => {
-                self.yt.shorts.shorts.clear();
-                self.yt.shorts.videos.clear();
+                self.yt.shorts = Default::default();
+                self.yt.shorts_idx = 0;
                 self.yt.last_continuation = None;
             }
             Page::YouTube(YtPage::Subscriptions) => {
@@ -2310,6 +2313,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+        self.app_activity.update(self.yt.settings.share_activity && !self.yt.incognito && !self.window_hidden, ctx, &self.backend);
         if !self.yt_repaint_bound {
             self.yt.bind_repaint(ctx.clone());
             self.yt_repaint_bound = true;
@@ -2319,7 +2323,7 @@ impl eframe::App for App {
             self.backend.request(Req::YtGuide);
             self.backend.request(Req::YtPlaylists(None));
         }
-        self.yt.tick(matches!(self.page, Page::YouTube(YtPage::Shorts)));
+        self.yt.tick(matches!(self.page, Page::YouTube(YtPage::Shorts)), &self.backend, ctx);
         if !self.music_mode && matches!(self.page, Page::YouTube(YtPage::Shorts | YtPage::Watch(_))) {
             self.yt.recover_stream(&self.backend, ctx);
         }
@@ -2413,7 +2417,11 @@ impl eframe::App for App {
             self.video.as_ref().is_some_and(|(id, p)| *id == t.id && p.as_ref().is_some_and(|p| !p.failed()))
         });
         if let Some(a) = &mut self.awake {
-            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
+            let status = &self.yt.status;
+            let streaming = status.active && !status.paused && !status.idle && !status.eof;
+            let visible = !self.window_hidden && !ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+            let youtube = crate::awake::Keep::of(streaming, visible && !self.yt.audio_only && status.video_w > 0, false);
+            a.set(youtube.max(crate::awake::Keep::of(playing, video, self.keep_screen_on)));
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.

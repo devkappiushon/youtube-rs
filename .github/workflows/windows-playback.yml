@@ -1,0 +1,81 @@
+name: Windows playback test
+on:
+  push:
+    branches: [codex/windows-playback-test]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.event.repository.private == false
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install Windows libmpv SDK (mpv.lib + libmpv-2.dll)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nasm -y
+          if ($LASTEXITCODE -ne 0) { throw "Build tools installation failed" }
+          ./packaging/windows/prepare-sdk.ps1
+
+      - name: Clippy
+        run: cargo clippy --locked --all-targets -- -D warnings
+
+      - name: Unit Tests
+        run: cargo test --locked
+  build-windows:
+    if: github.event.repository.private == false
+    name: Package Windows playback test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Fetch libmpv SDK & NSIS
+        shell: pwsh
+        run: |
+          choco install nasm nsis -y
+          if ($LASTEXITCODE -ne 0) { throw "Build tools installation failed" }
+          ./packaging/windows/prepare-sdk.ps1
+
+      - name: Build release
+        run: cargo build --release --locked
+      - name: Collect third-party notices
+        run: python packaging/notices.py
+      - name: Package Portable ZIP + NSIS Installer (.exe)
+        shell: pwsh
+        run: |
+          ./packaging/windows/package.ps1
+      - name: Check portable contents and hash both packages
+        shell: pwsh
+        run: |
+          $zip = 'youtube-rs-windows-x86_64.zip'
+          $exe = 'youtube-rs-setup-x86_64.exe'
+          Expand-Archive $zip -DestinationPath verify
+          foreach ($file in 'youtube-rs.exe','libmpv-2.dll','portable.txt','LICENSE','THIRD_PARTY.md','THIRD_PARTY.txt') {
+            if (!(Test-Path "verify/$file" -PathType Leaf)) { throw "Missing $file" }
+            if ((Get-FileHash "verify/$file").Hash -ne (Get-FileHash "dist/stage/$file").Hash) { throw "Mismatch $file" }
+          }
+          $sums = foreach ($file in $zip,$exe) {
+            if ((Get-Item $file).Length -lt 1MB) { throw "Incomplete $file" }
+            "$((Get-FileHash $file -Algorithm SHA256).Hash.ToLower())  $file"
+          }
+          $sums | Tee-Object -FilePath SHA256SUMS.txt
+          $sums | Out-File -Append $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-rs-windows-playback-test
+          retention-days: 7
+          compression-level: 0
+          if-no-files-found: error
+          path: |
+            youtube-rs-setup-x86_64.exe
+            youtube-rs-windows-x86_64.zip
+            SHA256SUMS.txt

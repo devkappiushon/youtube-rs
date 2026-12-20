@@ -26,7 +26,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             let mut go_next = false;
             let mut go_prev = false;
             let mut toggle_cc = false;
-            let mut toggle_pip = false;
             let mut toggled_play: Option<bool> = None;
             let mut seek_delta: Option<i32> = None;
             let mut vol_osd_set: Option<(u32, bool)> = None;
@@ -121,8 +120,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
                 if shift && i.key_pressed(egui::Key::P) {
                     go_prev = true;
-                } else if i.modifiers.alt && i.key_pressed(egui::Key::P) {
-                    toggle_pip = true;
                 }
             });
             if toggle_cc
@@ -139,9 +136,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     let _ = player.add_subtitle(&c.url, &c.name, &c.lang_code);
                     osd_msg = Some(format!("CC: {}", c.name));
                 }
-            }
-            if toggle_pip {
-                toggle_os_pip(ui.ctx(), state);
             }
             if go_next && let Some(id) = state.next_video_id() {
                 *nav = YtNav::Watch(id);
@@ -189,18 +183,6 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 player.paint(ui, rect, use_opengl);
             } else {
                 ui.painter().text(rect.center(), Align2::CENTER_CENTER, "libmpv unavailable", egui::FontId::proportional(16.0), Color32::LIGHT_GRAY);
-            }
-
-            // Red YouTube play symbol splash before stream loads, then circular buffering spinner
-            if state.loading_watch && state.plan.is_none() && !state.reconnecting() {
-                paint_yt_splash_logo(ui.painter(), rect.center());
-            } else if !state.reconnecting() && (state.loading_watch || state.status.buffering) {
-                let spin_r = Rect::from_center_size(rect.center(), vec2(44.0, 44.0));
-                ui.painter().circle_filled(rect.center(), 24.0, Color32::from_black_alpha(150));
-                let mut sp_ui = ui.new_child(egui::UiBuilder::new().max_rect(spin_r));
-                sp_ui.centered_and_justified(|ui| {
-                    ui.add(egui::Spinner::new().size(28.0).color(Color32::WHITE));
-                });
             }
 
             state.playback_notice(ui, rect);
@@ -306,6 +288,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
             let is_live_watch = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
             let is_ended = !is_live_watch
                 && state.status.duration > 1.0
+                && !state.interrupted()
                 && (state.status.eof || state.status.position >= state.status.duration - 0.5);
             if is_ended && paint_end_screen_overlay(ui, rect, state, nav) {
                 overlay_interacted = true;
@@ -350,7 +333,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                     );
                 }
 
-                let frac = if is_live { 1.0 } else { (pos / dur).clamp(0.0, 1.0) as f32 };
+                let frac = if is_live { f32::from(state.live.caught_up(&status)) } else { (pos / dur).clamp(0.0, 1.0) as f32 };
                 let played_x = track.left() + frac * track.width();
                 ui.painter().rect_filled(
                     Rect::from_min_max(track.left_top(), pos2(played_x, track.bottom())),
@@ -468,7 +451,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                             .show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     if is_live {
-                                        ui.colored_label(Color32::from_rgb(255, 65, 65), RichText::new("● LIVE").strong().small());
+                                        state.live.button(ui, &status);
                                     } else {
                                         let time_str = if state.show_remaining {
                                             format!("-{} / {}", fmt_secs((status.duration - pos).max(0.0)), fmt_secs(status.duration))
@@ -600,7 +583,7 @@ pub fn show_watch(ui: &mut Ui, state: &mut YoutubeState, backend: &Backend, use_
                 }
             }
 
-            if !overlay_interacted
+            if !overlay_interacted && state.error.is_none() && !state.loading_watch
                 && let Some(player) = &state.player
             {
                 if resp.double_clicked() {
@@ -1826,9 +1809,6 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 player.paint(ui, rect, use_opengl);
             }
 
-            if !state.reconnecting() && (state.status.buffering || state.loading_watch) {
-                egui::Spinner::new().color(Color32::WHITE).paint_at(ui, Rect::from_center_size(rect.center(), vec2(32.0, 32.0)));
-            }
             state.playback_notice(ui, rect);
             // Centered Play/Pause ripple animation
             if let Some((is_play, started)) = state.center_anim {
@@ -1868,6 +1848,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
             let is_live_fs = state.plan.as_ref().is_some_and(|p| p.is_live) || state.watch.as_ref().is_some_and(|w| w.is_live);
             let is_ended_fs = !is_live_fs
                 && state.status.duration > 1.0
+                && !state.interrupted()
                 && (state.status.eof || state.status.position >= state.status.duration - 0.5);
             if is_ended_fs && paint_end_screen_overlay(ui, rect, state, &mut nav) {
                 overlay_interacted = true;
@@ -1920,7 +1901,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                     let x1 = track.left() + ((seg.end / dur).clamp(0.0, 1.0) as f32) * track.width();
                     ui.painter().rect_filled(Rect::from_min_max(pos2(x0, track.top()), pos2(x1, track.bottom())), CornerRadius::same(1), Color32::from_rgb(0, 212, 0));
                 }
-                let frac = if is_live { 1.0 } else { (pos / dur).clamp(0.0, 1.0) as f32 };
+                let frac = if is_live { f32::from(state.live.caught_up(&status)) } else { (pos / dur).clamp(0.0, 1.0) as f32 };
                 let played_x = track.left() + frac * track.width();
                 ui.painter().rect_filled(Rect::from_min_max(track.left_top(), pos2(played_x, track.bottom())), CornerRadius::same(2), Color32::from_rgb(255, 20, 45));
                 if !is_live {
@@ -1974,8 +1955,12 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                             .corner_radius(CornerRadius::same(19))
                             .inner_margin(egui::Margin::symmetric(14, 9))
                             .show(ui, |ui| {
-                                let tstr = if is_live { "● LIVE".into() } else { format!("{} / {}", fmt_secs(pos), fmt_secs(status.duration)) };
-                                ui.label(RichText::new(tstr).size(13.0).color(Color32::WHITE));
+                                if is_live {
+                                    state.live.button(ui, &status);
+                                } else {
+                                    let tstr = format!("{} / {}", fmt_secs(pos), fmt_secs(status.duration));
+                                    ui.label(RichText::new(tstr).size(13.0).color(Color32::WHITE));
+                                }
                             });
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -2034,7 +2019,7 @@ pub fn show_fullscreen(ui: &mut egui::Ui, state: &mut YoutubeState, use_opengl: 
                 }
             }
 
-            if !overlay_interacted
+            if !overlay_interacted && state.error.is_none() && !state.loading_watch
                 && let Some(player) = &state.player
             {
                 if resp.double_clicked() {

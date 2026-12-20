@@ -239,12 +239,14 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                     super::youtube::YtNav::Home => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home))),
                     super::youtube::YtNav::Watch(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Watch(id)))),
                     super::youtube::YtNav::Short(card) => {
-                        if let Some(pos) = app.yt.shorts.videos.iter().position(|s| s.video_id == card.video_id) {
-                            app.yt.shorts_idx = pos;
-                        } else {
-                            app.yt.shorts.videos.insert(0, *card);
-                            app.yt.shorts_idx = 0;
-                        }
+                        // Start with the exact shelf card. The seedless recommendations
+                        // can arrive later and must never replace the selected video.
+                        app.yt.shorts = Default::default();
+                        app.yt.shorts.videos.push(*card);
+                        app.yt.shorts_idx = 0;
+                        app.yt.shorts_last_wheel = ui.input(|i| i.time);
+                        app.yt.shorts_comments_open = false;
+                        app.yt.show_desc = false;
                         app.actions.push(Action::Go(Page::YouTube(super::YtPage::Shorts)));
                     }
                     super::youtube::YtNav::Channel(id) => app.actions.push(Action::Go(Page::YouTube(super::YtPage::Channel(id)))),
@@ -326,7 +328,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         if remaining < 1100.0 && !app.yt.loading_feed {
             let next_tok = match yt_page {
                 super::YtPage::Home => app.yt.home.continuation.clone(),
-                super::YtPage::Shorts => app.yt.shorts.continuation.clone(),
+                // The Shorts player requests continuations by video index.
+                super::YtPage::Shorts => None,
                 super::YtPage::Subscriptions => app.yt.subs.continuation.clone(),
                 super::YtPage::History => app.yt.history.continuation.clone(),
                 super::YtPage::Playlists => app.yt.playlists.continuation.clone(),

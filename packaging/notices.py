@@ -13,6 +13,16 @@ missing = []
 lines = ["youtube-rs dependency inventory for " + host,
          "Includes Rust build and development dependencies.",
          "Native components and sources are listed in THIRD_PARTY.md.", ""]
+# These resources are compiled into the binary outside Cargo's package inventory.
+for notice in [Path("NOTICE"), *sorted(Path("assets/fonts").glob("LICENSE-*.txt"))]:
+    lines.extend(["", "=" * 72, notice.as_posix(), "", notice.read_text(encoding="utf-8").strip()])
+for bundle in sorted(Path("assets/ejs").glob("*.js")):
+    text = bundle.read_text(encoding="utf-8")
+    header, end, _ = text.partition("*/")
+    if not end or not header.startswith("/*!") or "SPDX-License-Identifier" not in header:
+        raise ValueError(f"Review the license header in {bundle}")
+    lines.extend(["", "=" * 72, bundle.as_posix(), "", header + end])
+
 for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version"])):
     name = package["name"] + " " + package["version"]
     root = Path(package["manifest_path"]).parent

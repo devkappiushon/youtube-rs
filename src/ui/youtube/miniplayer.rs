@@ -104,78 +104,24 @@ pub fn show_mini_player(ctx: &egui::Context, state: &mut YoutubeState, use_openg
                             Color32::from_black_alpha(if hovered { 105 } else { 75 }),
                         );
 
-                        // Top-left: Expand back to Watch page
-                        let exp_r = Rect::from_min_size(pos2(vrect.left() + 10.0, vrect.top() + 10.0), vec2(30.0, 30.0));
-                        let exp_resp = ui.interact(exp_r, ui.scope_id().with("mini-expand"), Sense::click());
-                        ui.painter().circle_filled(
-                            exp_r.center(),
-                            15.0,
-                            Color32::from_black_alpha(if exp_resp.hovered() { 210 } else { 145 }),
-                        );
-                        ui.painter().text(exp_r.center(), Align2::CENTER_CENTER, "⤢", egui::FontId::proportional(15.0), Color32::WHITE);
-                        if exp_resp.on_hover_text("Expand to Watch").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            nav = YtNav::Watch(vid_id.clone());
-                        }
-
-                        // Top-left + 38px: Fullscreen directly from PiP
-                        let fs_r = Rect::from_min_size(pos2(vrect.left() + 46.0, vrect.top() + 10.0), vec2(30.0, 30.0));
-                        let fs_resp = ui.interact(fs_r, ui.scope_id().with("mini-fs"), Sense::click());
-                        ui.painter().circle_filled(
-                            fs_r.center(),
-                            15.0,
-                            Color32::from_black_alpha(if fs_resp.hovered() { 210 } else { 145 }),
-                        );
-                        yt_icon(ui, fs_r.center(), 15.0, "bytes://yt-icons/fullscreen.png", include_bytes!("../../../assets/yt-icons/fullscreen.png"), Color32::WHITE);
-                        if fs_resp.on_hover_text("Full screen").on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                            nav = YtNav::ToggleFullscreen;
-                        }
-
-                        // Top-right: Close miniplayer
-                        let cls_r = Rect::from_min_size(pos2(vrect.right() - 40.0, vrect.top() + 10.0), vec2(30.0, 30.0));
-                        let cls_resp = ui.interact(cls_r, ui.scope_id().with("mini-close"), Sense::click());
-                        ui.painter().circle_filled(
-                            cls_r.center(),
-                            15.0,
-                            Color32::from_black_alpha(if cls_resp.hovered() { 210 } else { 145 }),
-                        );
-                        ui.painter().text(cls_r.center(), Align2::CENTER_CENTER, "✕", egui::FontId::proportional(13.5), Color32::WHITE);
-                        if cls_resp.on_hover_text("Close miniplayer").on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
-                            && let Some(player) = &state.player
-                        {
-                            player.stop();
-                        }
-
-                        // Center: Large circular Play / Pause button
-                        let pp_r = Rect::from_center_size(vrect.center(), vec2(46.0, 46.0));
-                        let pp_resp = ui.interact(pp_r, ui.scope_id().with("mini-pp"), Sense::click());
-                        ui.painter().circle_filled(
-                            pp_r.center(),
-                            23.0,
-                            Color32::from_black_alpha(if pp_resp.hovered() { 215 } else { 155 }),
-                        );
-                        let pp_glyph = if status.paused { crate::theme::icon::PLAY } else { crate::theme::icon::PAUSE };
-                        crate::ui::widgets::icon_at(ui, pp_r.center(), pp_glyph, 20.0, Color32::WHITE);
-                        if pp_resp
-                            .on_hover_text(if status.paused { "Play" } else { "Pause" })
-                            .on_hover_cursor(egui::CursorIcon::PointingHand)
-                            .clicked()
-                            && let Some(player) = &state.player
-                        {
-                            let _ = player.toggle_pause();
-                        }
-
                         // Bottom-right timestamp / LIVE pill
                         let time_badge = if is_live {
-                            "● LIVE".to_owned()
+                            state.live.label(&status)
                         } else if dur > 0.0 {
                             format!("{} / {}", fmt_secs(pos), fmt_secs(dur))
                         } else {
                             String::new()
                         };
                         if !time_badge.is_empty() {
-                            let bg = if is_live { Color32::from_rgb(204, 0, 0) } else { Color32::from_black_alpha(190) };
+                            let bg = if is_live && state.live.caught_up(&status) { Color32::from_rgb(204, 0, 0) } else { Color32::from_black_alpha(190) };
                             let g = ui.painter().layout_no_wrap(time_badge, egui::FontId::proportional(11.0), Color32::WHITE);
                             let br = Rect::from_min_size(pos2(vrect.right() - g.size().x - 16.0, vrect.bottom() - g.size().y - 12.0), g.size() + vec2(8.0, 4.0));
+                            if is_live && !state.live.caught_up(&status)
+                                && ui.interact(br, ui.scope_id().with("mini-live"), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                            {
+                                state.live.restart = true;
+                                ui.ctx().request_repaint();
+                            }
                             ui.painter().rect_filled(br, CornerRadius::same(4), bg);
                             ui.painter().galley(br.min + vec2(4.0, 2.0), g, Color32::WHITE);
                         }
@@ -300,7 +246,8 @@ pub fn toggle_os_pip(ctx: &egui::Context, state: &mut YoutubeState) {
     state.reset_overlay();
     state.os_pip = !state.os_pip;
     if state.os_pip {
-        state.pre_pip_size = Some(ctx.content_rect().size());
+        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        state.pre_pip_window = Some((ctx.content_rect().size(), maximized));
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(vec2(240.0, 135.0)));
@@ -312,8 +259,12 @@ pub fn toggle_os_pip(ctx: &egui::Context, state: &mut YoutubeState) {
         ctx.send_viewport_cmd(egui::ViewportCommand::Decorations(!crate::ui::titlebar::custom()));
         ctx.send_viewport_cmd(egui::ViewportCommand::MaxInnerSize(Vec2::INFINITY));
         ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
-        if let Some(sz) = state.pre_pip_size.take() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(sz));
+        if let Some((size, maximized)) = state.pre_pip_window.take() {
+            ctx.send_viewport_cmd(if maximized {
+                egui::ViewportCommand::Maximized(true)
+            } else {
+                egui::ViewportCommand::InnerSize(size)
+            });
         }
     }
 }

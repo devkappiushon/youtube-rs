@@ -1,0 +1,24 @@
+youtube-rs | Native desktop video and music player
+
+This project is a modified version of ytm-rs by grapedjuice and contributors.
+Upstream source: https://github.com/grapedjuice/ytm-rs
+Project source: https://github.com/manish0467/youtube-rs
+Maintainer: manish0467
+
+Changes through December 19, 2026 include a video-first desktop interface,
+libmpv playback, Shorts, a Music switch, keyboard controls, distribution
+scripts and a separate website. See CHANGELOG.md and the commit history
+for dates, modifications and individual contributors.
+
+This project's code is distributed under the GNU General Public License
+version 3 only (GPL-3.0-only). It comes without warranty, to the extent
+permitted by law. See LICENSE for the complete terms.
+
+Retain applicable copyright, license and warranty notices. When distributing
+modified versions, identify the changes and their dates. When offering
+binaries for download, provide the corresponding source under the applicable
+license terms. See THIRD_PARTY.md and the build's THIRD_PARTY.txt for
+component details and notices.
+
+This is an independent project. Google and YouTube do not sponsor or endorse
+it. Third-party names, artwork and media belong to their respective owners.
