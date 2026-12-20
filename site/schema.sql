@@ -1,0 +1,7 @@
+CREATE TABLE IF NOT EXISTS waitlist (
+  email TEXT PRIMARY KEY COLLATE NOCASE,
+  beta INTEGER NOT NULL CHECK (beta IN (0,1)),
+  launch INTEGER NOT NULL CHECK (launch IN (0,1)),
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  CHECK (beta OR launch)
+);

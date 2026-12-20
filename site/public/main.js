@@ -1,88 +1,66 @@
-// youtube-rs website: OS auto-detection, live release metadata from /api/latest, and checksum copy.
-(function () {
-  'use strict';
-
-  function detectOS() {
-    var ua = (navigator.userAgent || '').toLowerCase();
-    var plat = (navigator.platform || '').toLowerCase();
-    if (ua.indexOf('mac') !== -1 || plat.indexOf('mac') !== -1) return 'macos';
-    if (ua.indexOf('linux') !== -1 && ua.indexOf('android') === -1) return 'linux';
-    if (ua.indexOf('win') !== -1 || plat.indexOf('win') !== -1) return 'windows';
-    return null;
-  }
-
-  var OS_LABELS = {
-    windows: { name: 'Windows', cta: 'Download for Windows', meta: 'Windows 10 / 11 (x64)' },
-    macos: { name: 'macOS', cta: 'Download for macOS', meta: 'macOS Apple Silicon' },
-    linux: { name: 'Linux', cta: 'Download for Linux', meta: 'Linux x86_64 (Wayland & X11)' },
-  };
-
-  var detected = detectOS();
-  if (detected && OS_LABELS[detected]) {
-    var primaryBtn = document.getElementById('primary-dl');
-    var primaryLabel = document.getElementById('primary-dl-label');
-    if (primaryBtn && primaryLabel) {
-      primaryBtn.href = '/download/' + detected;
-      primaryLabel.textContent = OS_LABELS[detected].cta;
-    }
-    var card = document.querySelector('.os-card[data-os="' + detected + '"]');
-    if (card) {
-      card.classList.add('detected');
-      var badge = card.querySelector('.os-badge');
-      if (badge) badge.hidden = false;
-    }
-  }
-
-  function fmtMB(bytes) {
-    return bytes ? Math.round(bytes / 1048576) + ' MB' : '';
-  }
-
-  // Pull newest release version, per-OS sizes, and changelog from our edge Worker.
-  fetch('/api/latest', { cache: 'no-store' })
-    .then(function (r) {
-      if (!r.ok) throw new Error(r.status);
-      return r.json();
-    })
-    .then(function (release) {
-      if (!release || !release.version) return;
-      var sizes = release.sizes || {};
-      var osKey = detected || 'windows';
-      var osSize = fmtMB(sizes[osKey]);
-      var meta = detected && OS_LABELS[detected] ? OS_LABELS[detected].meta : 'Windows, macOS & Linux';
-      var fileEl = document.getElementById('file');
-      if (fileEl) {
-        fileEl.textContent = 'Version ' + release.version + (osSize ? ', ' + osSize : '') + ' · ' + meta;
-      }
-      ['windows', 'macos', 'linux'].forEach(function (k) {
-        var el = document.querySelector('[data-size="' + k + '"]');
-        if (el && sizes[k]) {
-          el.textContent = 'Version ' + release.version + ' · ' + fmtMB(sizes[k]);
-        }
-      });
-
-      var notes = (release.notes || []).filter(function (line) { return line.length > 2; });
-      if (!notes.length) return;
-      var list = document.getElementById('new-list');
-      notes.forEach(function (line) {
-        var item = document.createElement('li');
-        item.textContent = line.replace(/^[-*•]\s*/, '');
-        list.appendChild(item);
-      });
-      document.getElementById('new-title').textContent = "What's new in " + release.version;
-      document.getElementById('new').hidden = false;
-      document.getElementById('notes').hidden = false;
-    })
-    .catch(function () { /* static fallback copy stays visible */ });
-
-  // Copy checksum verification command.
-  Array.prototype.forEach.call(document.querySelectorAll('.copy'), function (button) {
-    button.addEventListener('click', function () {
-      var target = document.getElementById(button.getAttribute('data-copy'));
-      if (!target) return;
-      navigator.clipboard.writeText(target.textContent).then(function () {
-        button.textContent = 'Copied';
-        setTimeout(function () { button.textContent = 'Copy'; }, 1600);
-      });
-    });
+const figure = document.querySelector("figure");
+const controls = figure.querySelectorAll("button");
+for (const control of controls) {
+  control.addEventListener("click", () => {
+    const music = control.dataset.mode === "music";
+    figure.classList.toggle("music", music);
+    for (const item of controls)
+      item.setAttribute("aria-pressed", String(item === control));
+    figure.querySelector(".screen-id").textContent = music ? "CH 02" : "CH 01";
+    figure.querySelector("img").alt = music
+      ? "Illustration of a vinyl record"
+      : "Illustration of a sailboat crossing a lake at sunset";
   });
-})();
+}
+
+const live = document.querySelector("#live");
+async function refreshCount() {
+  if (document.hidden || location.hostname.endsWith(".github.io")) return;
+  try {
+    const {count} = await (await fetch("/api/presence", {signal: AbortSignal.timeout(9000)})).json();
+    if (!Number.isSafeInteger(count) || count < 0) throw new Error();
+    live.textContent = count + " in app";
+    live.title = "Active desktop sessions in the last 100 seconds";
+    live.hidden = false;
+  } catch {
+    live.hidden = true;
+  }
+}
+document.addEventListener("visibilitychange", refreshCount);
+setInterval(refreshCount, 30000);
+refreshCount();
+
+const form = document.querySelector("#signup");
+const result = document.querySelector("#signup-result");
+const button = form.querySelector("button");
+if (location.hostname.endsWith(".github.io")) {
+  form.innerHTML = '<a href="https://youtube-rs.gettarane.workers.dev/#release">Join the waitlist on our website ↗</a>';
+}
+form.addEventListener("submit", async event => {
+  event.preventDefault();
+  const fields = new FormData(form);
+  const data = {email: fields.get("email"), beta: fields.has("beta"), launch: fields.has("launch")};
+  if (!data.beta && !data.launch) {
+    result.textContent = "Choose at least one update.";
+    return;
+  }
+  button.disabled = true;
+  result.textContent = "Joining…";
+  try {
+    const response = await fetch("/api/signup", {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(data), signal: AbortSignal.timeout(12000),
+    });
+    if (response.status === 429) result.textContent = "Please wait a minute and try again.";
+    else if (response.status === 400) result.textContent = "Check your email address and try again.";
+    else if (response.status !== 204) throw new Error();
+    else {
+      form.reset();
+      result.textContent = "You’re on the list. We’ll email you about your selections.";
+    }
+  } catch {
+    result.textContent = "We couldn’t save your signup. Please try again.";
+  } finally {
+    button.disabled = false;
+  }
+});

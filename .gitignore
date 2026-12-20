@@ -19,3 +19,4 @@ result
 /youtube-rs-macos-arm64.*
 /youtube-rs-windows-x86_64.zip
 /youtube-rs-setup-x86_64.exe
+/site/.wrangler/

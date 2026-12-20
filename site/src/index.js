@@ -1,10 +1,5 @@
-// Cloudflare Worker for the youtube-rs desktop website.
-// Serves static assets from ./public and edge-cached release endpoints:
-//   /api/latest                     latest release version, notes, and per-OS asset sizes
-//   /download/windows               youtube-rs-windows-x86_64.zip (exe + bundled libmpv-2.dll)
-//   /download/macos                 youtube-rs-macos-arm64.zip (YouTube.app + bundled libmpv)
-//   /download/linux                 youtube-rs-linux-x86_64.tar.gz
-//   /download/checksums             SHA256SUMS.txt
+import { signup } from "./signup.js";
+export { SitePresence } from './presence.js';
 
 const REPO = 'manish0467/youtube-rs';
 const CACHE_SECONDS = 600;
@@ -23,8 +18,33 @@ const TARGETS = {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (request.method !== 'GET' && request.method !== 'HEAD') {
-      return new Response('Method not allowed', { status: 405 });
+    if (request.method === "POST" && ["/api/activity", "/api/signup"].includes(url.pathname)) {
+      const size = Number(request.headers.get("Content-Length"));
+      if (!size || size > 1024) return new Response(null, {status: 413});
+      try {
+        if (url.pathname === "/api/signup") return await signup(request, env);
+        if (request.headers.has("Origin") || request.headers.get("X-App-Activity") !== "1")
+          return new Response(null, {status: 403});
+        if (!(await env.APP_LIMIT.limit({key: request.headers.get("CF-Connecting-IP") || "local"})).success)
+          return new Response(null, {status: 429});
+        const id = await request.text();
+        if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id))
+          return new Response(null, {status: 400});
+        return env.PRESENCE.getByName("desktop").fetch(request.url, {method: "POST", body: id});
+      } catch {
+        return new Response(null, {status: 503});
+      }
+    }
+    if (request.method !== "GET" && request.method !== "HEAD")
+      return new Response("Method not allowed", {status: 405});
+    if (url.pathname === "/api/presence")
+      return env.PRESENCE.getByName("desktop").fetch(request.url);
+    if (url.pathname === "/api/signup" || url.pathname === "/api/activity")
+      return new Response(null, {status: 405});
+    // Do not expose draft or private releases through a public endpoint.
+    if (env.COMING_SOON !== 'false') {
+      if (url.pathname === '/api/latest') return Response.json(null);
+      if (/^\/download(?:\/|$)/.test(url.pathname)) return Response.redirect(url.origin + '/#release', 302);
     }
     try {
       if (url.pathname === '/api/latest') return await latestJson(env, ctx);
