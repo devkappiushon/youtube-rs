@@ -4,7 +4,9 @@ A native desktop app for YouTube, Shorts and YouTube Music on Windows, macOS and
 
 **[Download the beta](#install-the-beta)** &nbsp; · &nbsp; [Website](https://youtube-rs.gettarane.workers.dev/) &nbsp; · &nbsp; [Join the waitlist](https://youtube-rs.gettarane.workers.dev/#release) &nbsp; · &nbsp; [Changelog](CHANGELOG.md)
 
-![Watch with an Up Next queue and theater, captions and mini-player controls](docs/readme/desktop/watch.png)
+**[▶ Watch the 40-second demo](https://youtube-rs.gettarane.workers.dev/#demo)** · [Open MP4](https://youtube-rs.gettarane.workers.dev/demo.mp4)
+
+[![Video preview of the home feed. Play the demo on the website.](site/public/demo.jpg)](https://youtube-rs.gettarane.workers.dev/#demo)
 
 ## Install the beta
 
@@ -24,6 +26,8 @@ The Arch and RPM packages were built locally from the release tarball. Use [thei
 <sub>[3 package downloads](https://github.com/manish0467/youtube-rs/releases) across all releases as of December 21, 2026.</sub>
 
 ## Explore the app
+
+![Watch with an Up Next queue and theater, captions and mini-player controls](docs/readme/desktop/watch.png)
 
 Pin a tutorial above your editor with **Alt+P**, or press **I** to keep watching while you browse. Press **Ctrl+Shift+Y** to switch between video and Music.
 

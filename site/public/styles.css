@@ -377,6 +377,15 @@ button[aria-pressed="true"] {
   padding: clamp(54px, 7vw, 108px) 0;
   border-bottom: 2px solid;
 }
+#demo video {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin-top: 32px;
+  border: 2px solid var(--ink);
+  border-radius: 16px;
+  background: var(--ink);
+}
 .details p {
   max-width: 63ch;
 }
