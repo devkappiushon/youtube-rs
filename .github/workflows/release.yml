@@ -42,6 +42,10 @@ jobs:
             result=$?
             test "$result" = 2
           fi
+      - name: Check release selection and notification safeguards
+        run: |
+          node site/releases.test.mjs
+          python3 -B -m unittest discover -s site -p 'test_*.py'
       - name: Audit locked dependencies
         run: |
           cargo install cargo-audit --locked --version 0.22.2
@@ -49,7 +53,7 @@ jobs:
 
   build-linux:
     needs: [version, checks]
-    name: Build Linux (AppImage, deb, tar.gz)
+    name: Build Linux (AppImage, deb, tar.gz, Arch, RPM)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -60,18 +64,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libmpv-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
-            libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm libfuse2t64
+            libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm libfuse2t64 rpm
       - name: Build release
         run: cargo build --release --locked
       - name: Collect third-party notices
         run: python3 packaging/notices.py
-      - name: Package tar.gz, .deb, and .AppImage
+      - name: Package Linux tarball, DEB, AppImage, Arch and RPM
         run: |
           TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           bash packaging/linux/make-tar.sh
           bash packaging/linux/make-deb.sh "$VER"
           bash packaging/linux/make-appimage.sh
+          bash packaging/linux/make-extra.sh "$TAG"
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 1
@@ -81,6 +86,8 @@ jobs:
             youtube-rs-linux-x86_64.tar.gz
             youtube-rs-linux-x86_64.deb
             youtube-rs-linux-x86_64.AppImage
+            youtube-rs-bin-*.pkg.tar.zst
+            youtube-rs-*.rpm
 
   build-windows:
     needs: [version, checks]
@@ -158,10 +165,13 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Require all seven packages and generate SHA256SUMS
+      - name: Require all nine packages and generate SHA256SUMS
         run: |
           cd artifacts
-          files=(youtube-rs-linux-x86_64.{tar.gz,deb,AppImage}
+          ver="${RELEASE_TAG#v}"
+          files=("youtube-rs-bin-${ver//-/}-1-x86_64.pkg.tar.zst"
+                 "youtube-rs-${ver//-/.}-1.x86_64.rpm"
+                 youtube-rs-linux-x86_64.{tar.gz,deb,AppImage}
                  youtube-rs-setup-x86_64.exe youtube-rs-windows-x86_64.zip
                  youtube-rs-macos-arm64.{dmg,zip})
           for file in "${files[@]}"; do test -s "$file"; done
@@ -183,6 +193,6 @@ jobs:
           fail_on_unmatched_files: true
           overwrite_files: false
           body: |
-            [Installation and verification](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/distribution.md) · [Changelog and known issues](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
-            Windows packages are unsigned. The macOS build is ad hoc signed and has no Apple notarization.
+            [Installation and verification](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/distribution.md) · [Known issues](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/KNOWN_ISSUES.md) · [Changelog](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
+            Windows packages are unsigned. The Apple silicon macOS build is ad hoc signed and has no Apple notarization.
           files: artifacts/*

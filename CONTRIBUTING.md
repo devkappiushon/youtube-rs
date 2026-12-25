@@ -1,4 +1,4 @@
-# Contributing to ytm-rs
+# Contributing to youtube-rs
 
 Thanks for helping out! Bug reports, ideas, fixes, features and translations are all welcome.
 
@@ -49,7 +49,7 @@ Your own builds have Last.fm off, since the API key isn't in the source. To work
 
 Pull requests get a `size:` label from the lines they change and `area:` labels from the files they touch. The Kind checkbox adds `bug` or `enhancement`.
 
-- **`status: needs decision`** means Suko needs to approve a new feature or behavior change before work continues.
+- **`status: needs decision`** means a maintainer needs to approve a new feature or behavior change before work continues.
 - **`status: parked`** means the change is on hold until it fits into a larger plan.
 - **`status: waiting on author`** means a reviewer asked for changes. The label clears when the pull request author pushes an update.
 
@@ -57,7 +57,7 @@ Pull requests get a `size:` label from the lines they change and `area:` labels 
 
 ## Translations
 
-Translations don't need Rust or a build. See [Translating ytm-rs](TRANSLATING.md).
+Translations don't need Rust or a build. See [Translating youtube-rs](TRANSLATING.md).
 
 ## Community and dependencies
 

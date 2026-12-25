@@ -20,3 +20,19 @@ result
 /youtube-rs-windows-x86_64.zip
 /youtube-rs-setup-x86_64.exe
 /site/.wrangler/
+
+# Personal Entire integrations and local session records
+/.agents/hooks.json
+/.codex/hooks.json
+/.cursor/hooks.json
+/.entire/
+/.factory/settings.json
+/.github/hooks/entire.json
+/.opencode/plugins/entire.ts
+/.pi/extensions/entire/index.ts
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example

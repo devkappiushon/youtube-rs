@@ -361,12 +361,8 @@ impl App {
         log::info!("app icon: {id}");
     }
 
-    /// Automatic update checks: disabled for upstream ytm-rs releases so stock ytm-rs
-    /// updates never prompt or overwrite youtube-rs (still testable via `YTM_UPDATE_FEED`).
+    /// The default feed is the youtube-rs release list. Tests can override it.
     pub(super) fn tick_updates(&mut self, ctx: &egui::Context, now: f64) {
-        if dev_var("YTM_UPDATE_FEED").is_none() {
-            return;
-        }
         use crate::update::{State, Updater};
         if self.updater.is_none() {
             let c = ctx.clone();

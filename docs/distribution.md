@@ -15,6 +15,8 @@ Use Windows Installed apps to remove an installed copy, or `sudo apt remove yout
 
 ## Linux packages
 
+For releases after playback.5, use the filename shown on the [download page](https://youtube-rs.gettarane.workers.dev/#release) and the single SHA256SUMS.txt attached to that release. The versioned Arch and RPM commands below use playback.5 as an example.
+
 These instructions cover x86_64 builds of [playback.5](https://github.com/manish0467/youtube-rs/releases/tag/v0.5.0-beta.4.playback.5). Download the package into a clean directory. For Arch and RPM, download [SHA256SUMS-linux-extra.txt](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/SHA256SUMS-linux-extra.txt) and run `sha256sum --check --ignore-missing SHA256SUMS-linux-extra.txt`. For other packages, download SHA256SUMS.txt and run `sha256sum --check --ignore-missing SHA256SUMS.txt`. Confirm the chosen filename says OK. The two supplemental packages are unsigned local builds and do not have GitHub workflow attestations. The AppImage includes libmpv but still needs compatible system libraries. The other formats use system libmpv. Use a recent distribution with WebKitGTK 4.1, GTK 3 and GStreamer audio plugins.
 
 These are local installs. There is no project APT repository, AUR listing or hosted RPM repository. For upgrades, repeat the installation with the new release and its matching recipe. Keep the current package until you have tested the upgrade.
@@ -57,7 +59,7 @@ Use the command for your distribution from the same folder. If dependencies are 
 
 ## Check your download
 
-Compare the full result with the matching filename in SHA256SUMS-linux-extra.txt for Arch and RPM or SHA256SUMS.txt for all other packages from the same release. Substitute the actual filename as needed.
+Compare the full result with the matching filename in SHA256SUMS.txt from the same release. For playback.5 only, use SHA256SUMS-linux-extra.txt for Arch and RPM. Substitute the actual filename as needed.
 
 - Windows PowerShell — `Get-FileHash .\youtube-rs-setup-x86_64.exe -Algorithm SHA256`
 - macOS — `shasum -a 256 youtube-rs-macos-arm64.dmg`
@@ -66,6 +68,8 @@ Compare the full result with the matching filename in SHA256SUMS-linux-extra.txt
 If the values differ, discard the download. For a public release with attestations, use `gh attestation verify FILENAME --repo manish0467/youtube-rs` to check its GitHub origin. For a separately signed manifest use `gpg --verify SHA256SUMS.txt.asc SHA256SUMS.txt` with the verified maintainer key. See [signing status](../CODE_SIGNING.md).
 
 ## Troubleshooting
+
+See [known issues and workarounds](../KNOWN_ISSUES.md) before upgrading from playback.5.
 
 - **Unknown publisher or blocked launch** — Windows builds are unsigned and Apple has not notarized the macOS app. Leave system protections enabled. If you cannot verify the download, use the [source build instructions](../README.md#building-from-source).
 - **Linux startup failure** — Start the binary from a terminal and look for missing shared libraries. If FUSE is unavailable, use the tarball or Debian package. Packages built on newer distributions may require newer system libraries.

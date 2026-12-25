@@ -1,6 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.5.0-beta.5
+
+- Added automatic Arch and RPM packaging, public download links, and separate stable and beta release options.
+
+- Restored automatic update checks against the youtube-rs release feed for supported installations with automatic updates enabled.
+- Fixed Arch and RPM update filenames, package detection and removal instructions. Beta builds can recognize newer playback previews. See [known issues](KNOWN_ISSUES.md) for manual upgrades from playback.5.
+- Updated desktop integration names and settings exports to youtube-rs. Older settings exports remain importable.
 
 - Watch and Shorts now show buffering when playback stops advancing. During a connection loss, automatic retries wait for YouTube to respond and resume from the last playback position when possible.
 

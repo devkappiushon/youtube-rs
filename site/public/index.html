@@ -6,7 +6,7 @@
     <title>youtube-rs — Video and music for your desktop</title>
     <meta
       name="description"
-      content="A native desktop player for YouTube and YouTube Music. Watch in a floating window, browse Shorts, or follow synced lyrics. Coming soon to Windows, macOS and Linux."
+      content="A native desktop player for YouTube and YouTube Music. Watch in a floating window, browse Shorts, or follow synced lyrics. For Windows, macOS and Linux."
     />
     <meta name="theme-color" content="#f7f3e8" />
     <link rel="icon" href="./mark.svg" />
@@ -27,7 +27,7 @@
     <main>
       <section class="hero">
         <div class="intro">
-          <a class="tag" href="#release">Coming soon</a>
+          <a class="tag" href="#release">Get updates</a>
           <h1>
             Watch<span>.</span><br />Listen<span>.</span><br />Switch<span
               >.</span
@@ -38,7 +38,7 @@
             with one keyboard shortcut.
           </p>
           <a class="action" href="#release"
-            >Join the waitlist <span aria-hidden="true">↘</span></a
+            >Get email updates <span aria-hidden="true">↘</span></a
           >
         </div>
         <figure>
@@ -135,11 +135,13 @@
         </dl>
       </section>
       <section id="release" class="details">
-        <h2>Coming soon<span>.</span></h2>
-        <p>
-          We’re testing playback on Windows, macOS and Linux. Public downloads
-          and source code will appear here when the build is ready.
-        </p>
+        <h2>Get updates<span>.</span></h2>
+        <p id="availability">Get a beta invitation or a one-time email when the desktop app launches.</p>
+        <div id="downloads" hidden>
+          <div id="channels" role="group" aria-label="Release channel"></div>
+          <div id="packages"></div>
+          <p id="verification"></p>
+        </div>
         <form id="signup" method="post" action="/api/signup">
           <fieldset>
             <legend>Email me about</legend>
@@ -149,7 +151,7 @@
           <div class="signup-row">
             <input type="email" name="email" aria-label="Email address" autocomplete="email"
                    required maxlength="254" placeholder="you@example.com" />
-            <button type="submit">Join the waitlist ↗</button>
+            <button type="submit">Get email updates ↗</button>
           </div>
           <small>Only the updates you select. <a href="#privacy">Privacy and removal</a></small>
           <div role="status" id="signup-result"></div>
@@ -167,7 +169,7 @@
         <h2>Site privacy<span>.</span></h2>
         <p>
           We store your email, signup time and selected updates in Cloudflare D1.
-          Signing up again adds any new selections. To change preferences or leave
+          Signing up again adds any new selections. Our email provider processes your address to deliver notices. We keep a local hash of the address and delivery status until mailings finish to prevent duplicates. To change preferences or leave
           the list, <a href="mailto:alenboshdev@gmail.com?subject=youtube-rs%20waitlist">email the maintainer</a>
           from the address you used.
         </p>

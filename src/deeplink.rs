@@ -1,4 +1,4 @@
-//! Links the app is launched with: jam links (`ytm-rs://jam/CODE`,
+//! Links the app is launched with: jam links (`youtube-rs://jam/CODE`,
 //! `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
 //! links (`link::parse`).
 //!
@@ -30,12 +30,12 @@ const HERE_MSG: &str = "here";
 const RELAUNCH_FLAG: &str = "--relaunch";
 
 /// The room code in a launch argument, if it is a jam link:
-/// `ytm-rs://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
+/// `youtube-rs://jam/CODE[/]` (any case) or the https share link with `?c=CODE`.
 pub fn parse(arg: &str) -> Option<String> {
     let arg = arg.trim().trim_matches('"');
     let (scheme, rest) = arg.split_once("://")?;
     let rest = rest.split('#').next().unwrap_or("");
-    if scheme.eq_ignore_ascii_case("ytm-rs") {
+    if scheme.eq_ignore_ascii_case("youtube-rs") || scheme.eq_ignore_ascii_case("ytm-rs") {
         // `jam/CODE`, `jam/CODE/`, or `jam/?c=CODE`.
         let (path, query) = rest.split_once('?').unwrap_or((rest, ""));
         let path = path.trim_end_matches('/');
@@ -128,7 +128,7 @@ fn pipe_name() -> String {
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect();
-    format!(r"\\.\pipe\ytm-rs-jam-{user}{}", profile_suffix())
+    format!(r"\\.\pipe\youtube-rs-jam-{user}{}", profile_suffix())
 }
 
 /// Empty, or `-HASH` of a dev profile's `YTM_DATA_DIR`.
@@ -152,7 +152,7 @@ fn profile_suffix() -> String {
 fn runtime_dir(xdg: Option<std::ffi::OsString>, tmp: &std::path::Path, uid: u32) -> std::path::PathBuf {
     match xdg.map(std::path::PathBuf::from) {
         Some(dir) if dir.has_root() => dir,
-        _ => tmp.join(format!("ytm-rs-{uid}")),
+        _ => tmp.join(format!("youtube-rs-{uid}")),
     }
 }
 
@@ -211,7 +211,7 @@ mod unix {
 
     /// The socket and its lock file in `dir`.
     pub(super) fn paths(dir: &Path) -> (PathBuf, PathBuf) {
-        let name = format!("ytm-rs-jam{}", super::profile_suffix());
+        let name = format!("youtube-rs-jam{}", super::profile_suffix());
         (dir.join(format!("{name}.sock")), dir.join(format!("{name}.lock")))
     }
 
@@ -432,16 +432,16 @@ mod win {
         }
     }
 
-    /// Register the `ytm-rs:` URL protocol for this user, pointing at this exe.
+    /// Register the `youtube-rs:` URL protocol for this user, pointing at this exe.
     /// Call only from an installed copy, so dev builds don't take the protocol over.
     pub fn register_protocol() {
         match std::env::current_exe() {
             Ok(exe) => {
-                if let Err(e) = register_at(HKEY_CURRENT_USER, r"Software\Classes\ytm-rs", &exe.to_string_lossy()) {
-                    log::warn!("registering the ytm-rs: protocol: {e}");
+                if let Err(e) = register_at(HKEY_CURRENT_USER, r"Software\Classes\youtube-rs", &exe.to_string_lossy()) {
+                    log::warn!("registering the youtube-rs: protocol: {e}");
                 }
             }
-            Err(e) => log::warn!("registering the ytm-rs: protocol: {e}"),
+            Err(e) => log::warn!("registering the youtube-rs: protocol: {e}"),
         }
     }
 
@@ -462,7 +462,7 @@ mod win {
             }
             .ok()
         };
-        set("", "", "URL:ytm-rs Protocol")?;
+        set("", "", "URL:youtube-rs Protocol")?;
         set("", "URL Protocol", "")?;
         set("DefaultIcon", "", &format!("\"{exe}\",0"))?;
         set(r"shell\open\command", "", &format!("\"{exe}\" \"%1\""))
@@ -476,11 +476,11 @@ mod tests {
     #[test]
     fn app_protocol() {
         assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
+        assert_eq!(parse("youtube-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("youtube-rs://jam/abc234/").as_deref(), Some("ABC234"));
         assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
-        assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
-        assert_eq!(parse("ytm-rs://jam/?c=xyz789").as_deref(), Some("XYZ789"));
+        assert_eq!(parse("\"youtube-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
+        assert_eq!(parse("youtube-rs://jam/?c=xyz789").as_deref(), Some("XYZ789"));
     }
 
     #[test]
@@ -496,13 +496,13 @@ mod tests {
             "",
             "%1",
             "ABC234",
-            "ytm-rs://jam/",
-            "ytm-rs://jam/ABC23",      // too short
-            "ytm-rs://jam/ABC2345",    // too long
-            "ytm-rs://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
-            "ytm-rs://jam/ABC234/xyz", // extra path
-            "ytm-rs://room/ABC234",
-            "https://example.com/ytm-rs/jam/?c=ABC234",
+            "youtube-rs://jam/",
+            "youtube-rs://jam/ABC23",      // too short
+            "youtube-rs://jam/ABC2345",    // too long
+            "youtube-rs://jam/ABC0I1",     // 0, I, 1 are not in the alphabet
+            "youtube-rs://jam/ABC234/xyz", // extra path
+            "youtube-rs://room/ABC234",
+            "https://example.com/youtube-rs/jam/?c=ABC234",
             "https://grapedjuice.github.io/ytm-rs/?c=ABC234",
             "https://grapedjuice.github.io/ytm-rs/jam/",
             "--login",
@@ -540,7 +540,7 @@ mod tests {
         assert_eq!(runtime_dir(Some("/run/user/1000".into()), tmp, 1000), std::path::Path::new("/run/user/1000"));
         // Unset, empty or relative: our own directory in the temp dir, never the working one.
         for xdg in [None, Some("".into()), Some("run".into())] {
-            assert_eq!(runtime_dir(xdg, tmp, 1000), std::path::Path::new("/tmp/ytm-rs-1000"));
+            assert_eq!(runtime_dir(xdg, tmp, 1000), std::path::Path::new("/tmp/youtube-rs-1000"));
         }
     }
 
@@ -549,7 +549,7 @@ mod tests {
     fn single_instance_socket() {
         use std::os::unix::fs::PermissionsExt;
         use std::os::unix::net::{UnixListener, UnixStream};
-        let dir = std::env::temp_dir().join(format!("ytm-rs-deeplink-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("youtube-rs-deeplink-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir(&dir).unwrap();
         let uid = unsafe { libc::getuid() };
@@ -590,8 +590,8 @@ mod tests {
     fn register_under_scratch_key() {
         use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegDeleteTreeW, RegGetValueW};
         use windows::core::HSTRING;
-        let key = format!(r"Software\ytm-rs-deeplink-test-{}", std::process::id());
-        win::register_at(HKEY_CURRENT_USER, &key, r"C:\x\ytm-rs.exe").unwrap();
+        let key = format!(r"Software\youtube-rs-deeplink-test-{}", std::process::id());
+        win::register_at(HKEY_CURRENT_USER, &key, r"C:\x\youtube-rs.exe").unwrap();
         let read = |sub: &str, name: &str| -> String {
             let mut buf = [0u16; 256];
             let mut len = (buf.len() * 2) as u32;
@@ -615,9 +615,9 @@ mod tests {
             let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()));
             let _ = windows::Win32::System::Registry::RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(key.as_str()));
         }
-        assert_eq!(results.0, "URL:ytm-rs Protocol");
+        assert_eq!(results.0, "URL:youtube-rs Protocol");
         assert_eq!(results.1, "");
-        assert_eq!(results.2, r#""C:\x\ytm-rs.exe",0"#);
-        assert_eq!(results.3, r#""C:\x\ytm-rs.exe" "%1""#);
+        assert_eq!(results.2, r#""C:\x\youtube-rs.exe",0"#);
+        assert_eq!(results.3, r#""C:\x\youtube-rs.exe" "%1""#);
     }
 }

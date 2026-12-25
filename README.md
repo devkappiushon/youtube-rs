@@ -1,8 +1,10 @@
 # <img src="assets/icon/icon.png" width="44" height="44" align="absmiddle" alt=""> youtube-rs
 
+[![Public package downloads](https://youtube-rs.gettarane.workers.dev/api/downloads.svg)](https://github.com/manish0467/youtube-rs/releases)
+
 A native desktop app for YouTube, Shorts and YouTube Music on Windows, macOS and Linux.
 
-**[Download the beta](#install-the-beta)** &nbsp; · &nbsp; [Website](https://youtube-rs.gettarane.workers.dev/) &nbsp; · &nbsp; [Join the waitlist](https://youtube-rs.gettarane.workers.dev/#release) &nbsp; · &nbsp; [Changelog](CHANGELOG.md)
+**[Downloads](https://youtube-rs.gettarane.workers.dev/#release)** · [Install playback.5](#install-the-beta) &nbsp; · &nbsp; [Website](https://youtube-rs.gettarane.workers.dev/) &nbsp; · &nbsp; [Email updates](https://youtube-rs.gettarane.workers.dev/#release) &nbsp; · &nbsp; [Changelog](CHANGELOG.md) · [Known issues](KNOWN_ISSUES.md)
 
 **[▶ Watch the 40-second demo](https://youtube-rs.gettarane.workers.dev/#demo)** · [Open MP4](https://youtube-rs.gettarane.workers.dev/demo.mp4)
 
@@ -22,8 +24,6 @@ A native desktop app for YouTube, Shorts and YouTube Music on Windows, macOS and
 | Other Linux x86_64 | [AppImage](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.AppImage) or [tarball](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.tar.gz). See [runtime requirements](docs/distribution.md#linux-packages). |
 
 The Arch and RPM packages were built locally from the release tarball. Use [their separate checksums](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/SHA256SUMS-linux-extra.txt). Installation on the target distributions is still pending.
-
-<sub>[3 package downloads](https://github.com/manish0467/youtube-rs/releases) across all releases as of December 21, 2026.</sub>
 
 ## Explore the app
 

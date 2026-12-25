@@ -31,7 +31,7 @@ The desktop counter is optional and off by default. Under Settings → Privacy, 
 
 ## Website
 
-The [waitlist](https://youtube-rs.gettarane.workers.dev/#release) stores your email address, signup time and selected interests (beta invitations, public release or both) in Cloudflare D1. Submitting the same address adds selections. To change your choices or remove the entry, [email the maintainer](mailto:alenboshdev@gmail.com) from the address you registered.
+The [waitlist](https://youtube-rs.gettarane.workers.dev/#release) stores your email address, signup time and selected interests (beta invitations, public release or both) in Cloudflare D1. Submitting the same address adds selections. For each requested notice, the sender’s email provider processes the address. The maintainer keeps a local hash of the address with the topic, release and delivery state to prevent duplicates until the mailings are complete. To change your choices or remove the entry, [email the maintainer](mailto:alenboshdev@gmail.com) from the address you registered.
 
 The public counter shows an estimated number of active, opted-in desktop sessions. Two devices may count twice. Website visits never increase it. The website does not use tracking cookies or link session IDs to waitlist addresses.
 

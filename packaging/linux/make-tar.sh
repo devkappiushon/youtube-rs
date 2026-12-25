@@ -9,7 +9,7 @@ install -m755 target/release/youtube-rs "$stage/$name/"
 install -m644 packaging/linux/{youtube-rs.desktop,com.manish0467.youtube-rs.metainfo.xml} \
     LICENSE THIRD_PARTY.md dist/THIRD_PARTY.txt "$stage/$name/"
 mkdir "$stage/$name/docs"
-install -m644 CHANGELOG.md CODE_SIGNING.md PRIVACY.md README.md "$stage/$name/"
+install -m644 CHANGELOG.md KNOWN_ISSUES.md SECURITY.md CODE_SIGNING.md PRIVACY.md README.md "$stage/$name/"
 install -m644 docs/distribution.md docs/beta-4-tests.md docs/releasing.md "$stage/$name/docs/"
 install -m644 assets/icon/icon.png "$stage/$name/youtube-rs.png"
 tar -C "$stage" -czf "$name.tar.gz" "$name"

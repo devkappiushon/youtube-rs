@@ -23,7 +23,7 @@ If you already have a GPG signing key, change to the output directory and run `g
 
 On a private repository, hosted builds use the account's included minutes and storage. Review [GitHub billing limits](https://docs.github.com/en/billing/how-tos/set-up-budgets) before pushing. A notification alone does not stop spending. Use a blocking budget where available, or keep builds local. Main branch pushes and pull requests also run CI.
 
-A pushed version tag or manual release dispatch runs checks, audits the lockfile and builds all three platforms. The tag must equal the Cargo version prefixed with v. A successful workflow publishes automatically. Tags with a hyphen create prereleases. A private release remains restricted to repository readers. The workflow retains intermediate artifacts for one day.
+A pushed version tag or manual release dispatch runs checks, audits the lockfile and builds all three platforms. The tag must equal the Cargo version prefixed with v. A successful workflow publishes automatically. The Linux job runs `packaging/linux/make-extra.sh` on the release tarball to generate Arch and RPM packages. It updates temporary recipe copies with the tag and computed checksum. The recipes in the source tree remain pinned to playback.5. The publish job requires all nine packages, generates one SHA256SUMS.txt and verifies it before publication. No package registry or mailing list is updated by the workflow. Tags with a hyphen create prereleases. A private release remains restricted to repository readers. The workflow retains intermediate artifacts for one day.
 
 ## Building on your own Windows or Mac computer
 
@@ -58,3 +58,13 @@ shasum -a 256 youtube-rs-macos-arm64.dmg youtube-rs-macos-arm64.zip
 ### Updating packaging tools
 
 The Windows SDK and Linux appimagetool checksums are pinned. If a download changes, review the upstream release, compare its published digest, then update the pinned filename and SHA-256 together. Never skip the check. AppImage's continuous download can change without a URL change. Use a freshly downloaded copy after updating the pin.
+
+## Upgrade check for the next beta
+
+1. Start with a disposable profile on the published `v0.5.0-beta.4.playback.5` package. Record the installation path, settings, library and a test download. Keep a backup.
+2. Run `cargo test --locked update::tests` to check feed selection and package names. These tests simulate releases. Record actual installation results separately for each OS and package.
+3. Playback.5 skips normal checks. Test a manual upgrade using the [same package format](distribution.md). Check the checksum first.
+4. Relaunch, verify the version and saved data, and check startup entries. On a publicly readable feed, confirm that the new build reports no further update for the same version. With a newer candidate, record the offered tag and filename. Verify that disabling automatic checks persists after restarting. Verify removal instructions against the installed package. Test rollback with the backup on the disposable profile.
+5. In the release notes, list changes, tested upgrade paths, manual steps and outstanding [known issues](../KNOWN_ISSUES.md). Include the matching source revision, third-party notices, checksums and signing status. Keep the prior release available.
+
+Use the scripts under `packaging/` for current builds. The top-level `linux/` and `installer/` directories contain legacy upstream packaging for ytm-rs.

@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use super::App;
 
 /// What a settings file says it is.
-const APP: &str = "ytm-rs settings";
+const APP: &str = "youtube-rs settings";
 const VERSION: u32 = 1;
 /// No file of preferences comes close; a bigger one isn't read.
 pub const MAX_BYTES: u64 = 1 << 20;
@@ -198,7 +198,7 @@ impl App {
 /// have saved fails the whole file.
 pub fn parse(text: &str) -> Result<BTreeMap<String, String>, Bad> {
     let file: File = serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|_| Bad::NotSettings)?;
-    if file.app != APP {
+    if file.app != APP && file.app != "ytm-rs settings" {
         return Err(Bad::NotSettings);
     }
     if file.version > VERSION {

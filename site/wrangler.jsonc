@@ -7,7 +7,7 @@
   "compatibility_date": "2026-09-01",
   "workers_dev": true,
   "preview_urls": false,
-  "vars": { "COMING_SOON": "true" },
+  "vars": { "COMING_SOON": "false" },
   "d1_databases": [{
     "binding": "WAITLIST", "database_name": "youtube-rs-waitlist",
     "database_id": "1122a6b0-a62b-4c4d-8653-776eeb2d0e08"

@@ -6,8 +6,8 @@
 2. **Check desktop behavior.** On each advertised OS, compare the keyboard shortcuts with clicking the corresponding controls. Toggle the Watch drawer, pin and restore from maximized, switch to Music and back, and try typing in search. Test window stacking with another app, particularly under Wayland. Check clean install, upgrade, uninstall and retained data.
 3. **Review the name and service access.** Review the [branding guidance](https://developers.google.com/youtube/terms/branding-guidelines) before investing in logos. It restricts YouTube and YT in API client names. Consider an original name and icon. Check the [service terms](https://www.youtube.com/static?template=terms) against the unofficial client, sign-in, automated access, media extraction, downloading and playback features. Resolve permission questions before promoting those uses. A disclaimer alone cannot clear them.
 4. **Ship a reproducible source snapshot.** Follow [release instructions](releasing.md). For each artifact retain the exact source, patches, build scripts, dependency versions, native library configurations and notices. Review the exceptions in each generated THIRD_PARTY.txt. A missing top-level notice needs investigation and does not by itself prove a licensing problem. Provide recipients equivalent access to the corresponding source alongside downloads under [GPLv3 section 6](https://spdx.org/licenses/GPL-3.0-only.html). Check the links as a recipient, including after changing repository visibility.
-5. **Prepare support.** Enable and test private vulnerability reporting or publish a monitored private contact. Check the [privacy description](../PRIVACY.md) against the packaged build and production site. Review historical presence data and retention separately. Confirm the intended recipient in .github/FUNDING.yml before promoting sponsorship.
-6. **Rehearse the handoff.** Verify downloads, checksums, [signing disclosures](../CODE_SIGNING.md) and rollback to the previous version. Test GitHub access from a logged-out session. Keep the site in coming-soon mode until the links work. Update the landing page copy and links, review the Worker download routes and credentials, then change COMING_SOON and redeploy. Test desktop and mobile again.
+5. **Prepare support.** Enable and test private vulnerability reporting or publish a monitored private contact. Check the [privacy description](../PRIVACY.md) against the packaged build and production site. Review historical presence data and retention separately. Only add a funding link after confirming its recipient.
+6. **Rehearse the handoff.** Verify downloads, checksums, [signing disclosures](../CODE_SIGNING.md) and rollback to the previous version. Test GitHub access from a logged-out session. Deploy the Worker before publishing the README badge. Keep the repository public for as long as users need the downloads. For a temporary pause, set COMING_SOON to "true" and redeploy. Test desktop and mobile again.
 
 ## Screenshot brief
 
@@ -47,6 +47,15 @@ Example invitation
 > I’m building a Rust desktop player that switches between video and music. I’m looking for beta testers to try a regular video, pin it over another window, and switch to Music. Which OS and package did you use, and where did you get stuck? Please leave out account details.
 
 
+## Website release checks
+
+From the repository root run `node site/releases.test.mjs` and `python3 -B -m unittest discover -s site`. From `site/`, run `wrangler deploy --dry-run` before a production `wrangler deploy`. GitHub Pages hosts a static copy pointing to the Worker for downloads and signups.
+
+- The Worker checks anonymous GitHub releases and caches results for ten minutes. A private repository falls back to signup. An API failure shows a GitHub link. Only available assets with a release checksum file appear.
+- Check `/api/latest`, `/api/latest?channel=beta`, `/api/latest?channel=stable` and `/api/downloads.svg`. Counts cover recognized binary packages on public stable and preview releases. The badge displays offline if the feed is unavailable.
+- Check `/download/windows`, `/download/macos`, `/download/linux` and `/download/checksums`. These prefer stable, then beta. Append `?channel=beta` to request a preview explicitly. Also verify Linux DEB, Arch, RPM and tarball links. Compare the checksum with the same tag.
+- The launch signup form closes once a stable build appears. Email delivery is a separate operator action.
+
 ## Manage the waitlist
 
 In the Cloudflare dashboard, open D1 → youtube-rs-waitlist → Console. The Worker accepts signups only. No public endpoint lists addresses. To check totals without showing addresses, run
@@ -56,5 +65,18 @@ SELECT COUNT(*) AS addresses, SUM(beta) AS beta_invitations, SUM(launch) AS rele
 ```
 
 Use `SELECT email FROM waitlist WHERE beta = 1` for invitations or `SELECT email FROM waitlist WHERE launch = 1` for the release. The choices are independent. Keep exports private and out of source control. The form records interest only. It does not confirm address ownership, send messages or trigger a mailing from GitHub releases. Before mailing, review recipients, provide a removal option and send individually so recipients cannot see one another. Honor removal requests in D1 and any exports. Use the D1 data editor to delete the requested row or turn off one choice if the other remains selected.
+
+### Send a one-time notification
+
+Use the same trusted computer and OS account for every run. Install Python 3 and authenticate Wrangler with access to the correct D1 account. Set `WRANGLER` to the executable path if needed. Review opt-ins and process outstanding removal requests first. Preview only displays the selected count.
+
+```sh
+python3 site/notify.py beta
+python3 site/notify.py launch
+```
+
+For an approved mailing, set `SMTP_HOST` and `SMTP_FROM` for an existing mailbox supporting TLS on port 465. Set `SMTP_USER` if different from the sender. Use a monitored reply address. Run `python3 site/notify.py beta --send TAG` for beta invitations or `python3 site/notify.py launch --send TAG` for the public launch, replacing TAG with the exact public tag including v. Check the preview and confirm the tag. The tool prompts privately for the SMTP password. It does not send from GitHub Actions or the public Worker.
+
+Keep `~/.local/state/youtube-rs-mail/receipts.sqlite3` private. It records a SHA-256 email hash, topic, tag and delivery state. A repeated run skips both sent and pending recipients for that topic, even across versions. Check the sender's delivery history before clearing a pending receipt after an interruption. Do not run from a second machine without transferring this file. Remove related receipts when honoring deletion requests and retire the ledger once mailings are complete.
 
 The app count uses a separate Durable Object. It receives a fresh random ID per participating app session and counts the last 100 seconds. The client endpoint is rate limited but unauthenticated. Treat the count as an estimate.

@@ -11,7 +11,7 @@
 //! place of its own as it closes. A copy from the Linux .deb (a `deb.txt` in
 //! /usr/share/youtube-rs) can't replace itself: it only says a new version is out
 //! ([`State::Available`]), and the new .deb installs over it. The Arch package (a
-//! `pacman.txt` there instead) and the .rpm (an `rpm.txt`) do the same with the new
+//! `pacman.txt` beside the installed binary) and the .rpm (`rpm.txt` beside it) do the same with the new
 //! package. The AppImage (an
 //! `appimage.txt` beside the binary inside it) downloads the new AppImage and puts it in
 //! place of the file it was started from (`$APPIMAGE`) as it closes. A Flatpak (which
@@ -270,27 +270,31 @@ pub fn other_copy() -> Option<(&'static str, &'static str)> {
         home.join(".local/lib/youtube-rs/install.txt").exists().then_some(("install.sh", "~/.local/lib/youtube-rs/install.sh --uninstall"))
     } else if !installed() {
         None
-    } else if Path::new("/usr/share/youtube-rs/deb.txt").exists() {
-        Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove youtube-rs"))
-    } else if Path::new("/usr/lib/ytm-rs/pacman.txt").exists() {
-        Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R ytm-rs"))
     } else {
-        Path::new("/usr/lib/ytm-rs/rpm.txt").exists().then(|| (crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ytm-rs"))
+        system_package(|path| Path::new(path).is_file())
     }
 }
 
-/// The Arch package's file, as linux/arch.sh names it: a nightly
-/// (`0.4.1-nightly.20261126`) as `0.4.1.nightly.20261126`, the name copies before 0.4.1
-/// look for. Inside, its pkgver is `0.4.1nightly.20261126`, which pacman puts before 0.4.1.
-fn pacman_package(version: &str, arch: &str) -> String {
-    format!("ytm-rs-{}-1-{arch}.pkg.tar.zst", version.replace('-', "."))
+fn system_package(exists: impl Fn(&str) -> bool) -> Option<(&'static str, &'static str)> {
+    if exists("/usr/share/youtube-rs/deb.txt") {
+        Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove youtube-rs"))
+    } else if exists("/usr/lib/youtube-rs/pacman.txt") {
+        Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R youtube-rs-bin"))
+    } else {
+        // RPM's _libexecdir varies by distribution.
+        (exists("/usr/libexec/youtube-rs/rpm.txt") || exists("/usr/lib/youtube-rs/rpm.txt"))
+            .then(|| (crate::tr!("settings-another-copy-rpm"), "sudo rpm -e youtube-rs"))
+    }
 }
 
-/// The .rpm's file, as linux/rpm.sh names it: a nightly (`0.4.1-nightly.20261126`) as
-/// `0.4.1.nightly.20261126`, as the Arch package's. Inside, its version is
-/// `0.4.1~nightly.20261126`, which rpm puts before 0.4.1.
+// Match the PKGBUILD pkgver, which omits the prerelease separator.
+fn pacman_package(version: &str, arch: &str) -> String {
+    format!("youtube-rs-bin-{}-1-{arch}.pkg.tar.zst", version.replace('-', ""))
+}
+
+// GitHub replaces the RPM prerelease tilde with a period in uploaded filenames.
 fn rpm_package(version: &str, arch: &str) -> String {
-    format!("ytm-rs-{}-1.{arch}.rpm", version.replace('-', "."))
+    format!("youtube-rs-{}-1.{arch}.rpm", version.replace('-', "."))
 }
 
 /// The `.app` bundle a binary is in (`X.app/Contents/MacOS/youtube-rs`).
@@ -513,8 +517,7 @@ pub fn newer(a: &str, b: &str) -> bool {
 /// The release to update to from what the feed returned: a single release, or the
 /// list of them, from which the newest stable one, or on the nightly channel the newest
 /// stable or nightly one. Beta and RC builds also follow preview releases.
-fn pick_release(feed: serde_json::Value, nightly: bool) -> Option<serde_json::Value> {
-    let current = current_version();
+fn pick_release(feed: serde_json::Value, current: &str, nightly: bool) -> Option<serde_json::Value> {
     let preview = current.contains("-beta.") || current.contains("-rc.");
     let list = match feed { serde_json::Value::Array(list) => list, one => vec![one] };
     let tag = |r: &serde_json::Value| r["tag_name"].as_str().unwrap_or_default().to_owned();
@@ -523,11 +526,15 @@ fn pick_release(feed: serde_json::Value, nightly: bool) -> Option<serde_json::Va
         .filter(|r| {
             let name = tag(r);
             let Some(version) = name.strip_prefix('v') else { return false };
-            let numeric = |v: &str| !v.is_empty() && v.split('.').all(|n| n.parse::<u64>().is_ok());
+            let numeric = |v: &str| !v.is_empty() && v.split('.').all(|n| n.bytes().all(|c| c.is_ascii_digit()) && n.parse::<u64>().is_ok());
             match version.split_once('-') {
                 None => numeric(version) && !r["prerelease"].as_bool().unwrap_or(false),
                 Some((base, suffix)) => numeric(base) && suffix.split_once('.').is_some_and(|(kind, n)| {
-                    numeric(n) && ((nightly && kind == "nightly") || (preview && matches!(kind, "beta" | "rc")))
+                    let playback = kind == "beta" && n.split_once(".playback.").is_some_and(|(beta, build)| {
+                        [beta, build].iter().all(|part| !part.contains('.') && numeric(part))
+                    });
+                    (nightly && kind == "nightly" && numeric(n))
+                        || (preview && matches!(kind, "beta" | "rc") && (numeric(n) || playback))
                 }),
             }
         })
@@ -696,12 +703,12 @@ impl Updater {
         // read, so it can stay the 2.0.3 that brings 2.0.2 back to 0.x while 0.x goes on.
         let feed = std::env::var("YTM_UPDATE_FEED").unwrap_or_else(|_| format!("{ALL_RELEASES}?per_page=30"));
         let feed: serde_json::Value = github_api(&http, &feed).await?.json().await?;
-        let release = pick_release(feed, nightly).ok_or_else(|| anyhow::anyhow!("no releases found"))?;
+        let current = current_version();
+        let release = pick_release(feed, &current, nightly).ok_or_else(|| anyhow::anyhow!("no releases found"))?;
         let tag = release["tag_name"].as_str().unwrap_or_default();
         if let Some(body) = release["body"].as_str() {
             self.notes.lock().unwrap().insert(tag.trim_start_matches('v').to_owned(), Some(body.to_owned()));
         }
-        let current = current_version();
         if !wanted(tag, &current, nightly) {
             log::info!("update: {current} is current (latest {tag}, {} channel)", if nightly { "nightly" } else { "stable" });
             return Ok(State::UpToDate);
@@ -877,7 +884,7 @@ fn swap_exe(new: &Path, exe: &Path, relaunch: bool) -> bool {
 #[cfg(unix)]
 fn replace_binary(new: &Path, exe: &Path, relaunch: bool) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    let tmp = exe.with_file_name(".ytm-rs.new");
+    let tmp = exe.with_file_name(".youtube-rs.new");
     if std::env::var_os("YTM_UPDATE_DRYRUN").is_some() {
         log::info!("update (dry run): {} over {}", new.display(), exe.display());
         return true;
@@ -1105,7 +1112,7 @@ mod tests {
         assert!(!in_flatpak(&info, false));
         assert!(in_flatpak(&info, true));
         std::fs::write(&info, "[Application]
-name=io.github.grapedjuice.ytm-rs
+name=com.manish0467.youtube-rs
 ").unwrap();
         assert!(in_flatpak(&info, false));
         // A folder by that name isn't the file.
@@ -1115,22 +1122,53 @@ name=io.github.grapedjuice.ytm-rs
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// The names linux/arch.sh gives its package, which the Arch copy looks for, as do
-    /// copies before 0.4.1 (the pkgver in it, `0.4.1nightly.*`, is arch.sh's).
     #[test]
-    fn pacman_packages() {
-        assert_eq!(pacman_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
-        assert_eq!(pacman_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
+    fn linux_release_assets_match_the_published_names() {
+        for (version, arch_version, rpm_version) in [
+            ("0.5.0", "0.5.0", "0.5.0"),
+            ("0.5.0-beta.4.playback.5", "0.5.0beta.4.playback.5", "0.5.0.beta.4.playback.5"),
+            ("0.5.0-beta.5", "0.5.0beta.5", "0.5.0.beta.5"),
+        ] {
+            assert_eq!(pacman_package(version, "x86_64"), format!("youtube-rs-bin-{arch_version}-1-x86_64.pkg.tar.zst"));
+            assert_eq!(rpm_package(version, "x86_64"), format!("youtube-rs-{rpm_version}-1.x86_64.rpm"));
+        }
     }
 
-    /// The names linux/rpm.sh gives the .rpm, which the rpm copy looks for (the version
-    /// in it, `0.4.1~nightly.*`, is rpm.sh's).
     #[test]
-    fn rpm_packages() {
-        assert_eq!(rpm_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1.x86_64.rpm");
-        assert_eq!(rpm_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm");
-        assert_eq!(rpm_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1.x86_64.rpm");
+    fn only_offer_removal_for_our_system_packages() {
+        for (path, command) in [
+            ("/usr/lib/youtube-rs/pacman.txt", "sudo pacman -R youtube-rs-bin"),
+            ("/usr/libexec/youtube-rs/rpm.txt", "sudo rpm -e youtube-rs"),
+            ("/usr/lib/youtube-rs/rpm.txt", "sudo rpm -e youtube-rs"),
+            ("/usr/share/youtube-rs/deb.txt", "sudo apt remove youtube-rs"),
+        ] {
+            assert_eq!(super::system_package(|p| p == path).unwrap().1, command);
+        }
+        assert!(super::system_package(|p| p.contains("ytm-rs")).is_none());
+    }
+
+    #[test]
+    fn preview_upgrades_follow_the_installed_version() {
+        let playback = "v0.5.0-beta.4.playback.5";
+        let releases = feed(&[
+            release(playback, true),
+            release("v0.5.0-beta.4", true),
+            release("windows-v0.5.0-beta.4.playback.9", true),
+            release("v0.5.0-beta.9.playback.bad", true),
+            release("v0.5.0-beta.9.playback.5.1", true),
+        ]);
+        assert_eq!(update(&releases, "0.5.0-beta.4", false).as_deref(), Some(playback));
+        assert_eq!(update(&releases, playback, false), None);
+        assert_eq!(update(&releases, "0.4.0", false), None);
+        for (from, to, preview) in [
+            (playback, "v0.5.0-beta.5", true),
+            ("0.5.0-beta.5", "v0.5.0-beta.6", true),
+            ("0.5.0-beta.6", "v0.5.0-rc.1", true),
+            ("0.5.0-rc.1", "v0.5.0", false),
+        ] {
+            let list = feed(&[release(to, preview), release(playback, true)]);
+            assert_eq!(update(&list, from, false).as_deref(), Some(to));
+        }
     }
 
     #[test]
@@ -1209,7 +1247,7 @@ name=io.github.grapedjuice.ytm-rs
 
     /// The release a copy on `current` would install from `feed`, if any.
     fn update(feed: &serde_json::Value, current: &str, nightly: bool) -> Option<String> {
-        let tag = pick_release(feed.clone(), nightly)?["tag_name"].as_str()?.to_owned();
+        let tag = pick_release(feed.clone(), current, nightly)?["tag_name"].as_str()?.to_owned();
         wanted(&tag, current, nightly).then_some(tag)
     }
 
@@ -1217,7 +1255,7 @@ name=io.github.grapedjuice.ytm-rs
     fn channels() {
         let none = feed(&[]);
         // Stable never offers a nightly, a test build or a draft, nor goes back to 2.0.x.
-        assert_eq!(pick_release(none.clone(), false).unwrap()["tag_name"], "v0.4.0");
+        assert_eq!(pick_release(none.clone(), "0.4.0", false).unwrap()["tag_name"], "v0.4.0");
         assert_eq!(update(&none, "0.4.0", false), None);
         // Until the first newly named nightly, the nightly channel has nothing over 0.4.0.
         assert_eq!(update(&none, "0.4.0", true), None);
@@ -1238,7 +1276,7 @@ name=io.github.grapedjuice.ytm-rs
 
         // 0.4.1 is released: nightly users get it, over its own nightlies still listed.
         let released = feed(&[release("v0.4.1", false), release("v0.4.1-nightly.20261128", true), release("v0.4.1-nightly.20261127", true)]);
-        assert_eq!(pick_release(released.clone(), true).unwrap()["tag_name"], "v0.4.1");
+        assert_eq!(pick_release(released.clone(), "0.4.0", true).unwrap()["tag_name"], "v0.4.1");
         assert_eq!(update(&released, "0.4.1-nightly.20261128", true).as_deref(), Some("v0.4.1"));
         assert_eq!(update(&released, "0.4.1", true), None);
         assert_eq!(update(&released, "0.4.0", false).as_deref(), Some("v0.4.1"));
