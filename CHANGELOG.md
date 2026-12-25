@@ -2,6 +2,8 @@
 
 ## 0.5.0-beta.5
 
+- Upgraded the embedded QuickJS runtime and isolated the new bytecode cache from older versions.
+
 - Added automatic Arch and RPM packaging, public download links, and separate stable and beta release options.
 
 - Restored automatic update checks against the youtube-rs release feed for supported installations with automatic updates enabled.
