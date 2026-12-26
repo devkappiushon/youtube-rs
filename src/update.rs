@@ -1162,6 +1162,8 @@ name=com.manish0467.youtube-rs
         assert_eq!(update(&releases, "0.4.0", false), None);
         for (from, to, preview) in [
             (playback, "v0.5.0-beta.5", true),
+            (playback, "v0.5.0", false),
+            ("0.5.0-beta.5", "v0.5.0", false),
             ("0.5.0-beta.5", "v0.5.0-beta.6", true),
             ("0.5.0-beta.6", "v0.5.0-rc.1", true),
             ("0.5.0-rc.1", "v0.5.0", false),

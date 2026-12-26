@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1200 630" width="1200" height="630">
+  <title>Rsht — Video and music for your desktop</title>
+  <defs>
+    <linearGradient id="disc" x1="0" x2="1" y1="0" y2="1">
+      <stop stop-color="#ffb44f"/><stop offset=".57" stop-color="#ff602c"/><stop offset="1" stop-color="#cd2a18"/>
+    </linearGradient>
+    <circle id="groove" cx="966" cy="300" r="310" fill="none" stroke="#762e24" opacity=".27" stroke-width="2"/>
+  </defs>
+  <rect width="1200" height="630" fill="#181d28"/>
+  <circle cx="966" cy="300" r="339" fill="url(#disc)"/>
+  <g>
+    <use xlink:href="#groove"/>
+    <use xlink:href="#groove" transform="translate(966 300) scale(.94) translate(-966 -300)"/>
+    <use xlink:href="#groove" transform="translate(966 300) scale(.88) translate(-966 -300)"/>
+    <use xlink:href="#groove" transform="translate(966 300) scale(.82) translate(-966 -300)"/>
+    <use xlink:href="#groove" transform="translate(966 300) scale(.76) translate(-966 -300)"/>
+    <use xlink:href="#groove" transform="translate(966 300) scale(.70) translate(-966 -300)"/>
+  </g>
+  <circle cx="966" cy="300" r="179" fill="#181d28"/>
+  <image xlink:href="public/mark.svg" x="844" y="178" width="244" height="244"/>
+  <g fill="#fff4da" font-family="Liberation Sans, sans-serif" font-weight="bold">
+    <text x="68" y="241" font-size="199" letter-spacing="-10">Rsht<tspan fill="#ff672c">.</tspan></text>
+    <text x="80" y="351" font-size="60" letter-spacing="-2">Video and music</text>
+    <text x="80" y="418" font-size="60" letter-spacing="-2">for your desktop.</text>
+    <path d="M82 504H539" stroke="#525861" stroke-width="2"/>
+    <text x="82" y="558" font-size="24" letter-spacing="1">Windows   ·   macOS   ·   Linux</text>
+  </g>
+</svg>

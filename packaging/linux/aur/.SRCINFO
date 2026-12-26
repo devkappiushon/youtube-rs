@@ -1,6 +1,6 @@
 pkgbase = youtube-rs-bin
 	pkgdesc = Native Rust desktop client for YouTube and YouTube Music powered by libmpv
-	pkgver = 0.5.0beta.4.playback.5
+	pkgver = 0.5.0beta.5
 	pkgrel = 1
 	url = https://github.com/manish0467/youtube-rs
 	arch = x86_64
@@ -19,7 +19,7 @@ pkgbase = youtube-rs-bin
 	conflicts = youtube-rs
 	options = !strip
 	options = !debug
-	source = youtube-rs-v0.5.0-beta.4.playback.5.tar.gz::https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.tar.gz
-	sha256sums = 53af3360925552cd585c4e9b94d85fa364ae9a103441b62f55e9f3d72f17c25b
+	source = youtube-rs-v0.5.0-beta.5.tar.gz::https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-linux-x86_64.tar.gz
+	sha256sums = ce00b2792c3f33c878bea1abf0b991b6e7bf9c37c2a35f482357abb30a1e58d1
 
 pkgname = youtube-rs-bin

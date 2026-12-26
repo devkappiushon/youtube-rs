@@ -1,31 +1,37 @@
-# <img src="assets/icon/icon.png" width="44" height="44" align="absmiddle" alt=""> youtube-rs
+# <img src="assets/icon/icon.png" width="44" height="44" align="absmiddle" alt=""> Rsht
 
 [![Public package downloads](https://youtube-rs.gettarane.workers.dev/api/downloads.svg)](https://github.com/manish0467/youtube-rs/releases)
 
-A native desktop app for YouTube, Shorts and YouTube Music on Windows, macOS and Linux.
+An independent desktop app for YouTube, Shorts and YouTube Music on Windows, macOS and Linux.
 
-**[Downloads](https://youtube-rs.gettarane.workers.dev/#release)** · [Install playback.5](#install-the-beta) &nbsp; · &nbsp; [Website](https://youtube-rs.gettarane.workers.dev/) &nbsp; · &nbsp; [Email updates](https://youtube-rs.gettarane.workers.dev/#release) &nbsp; · &nbsp; [Changelog](CHANGELOG.md) · [Known issues](KNOWN_ISSUES.md)
+**[Downloads](https://youtube-rs.gettarane.workers.dev/#release)** · [Install beta.5](#install-the-beta) &nbsp; · &nbsp; [Website](https://youtube-rs.gettarane.workers.dev/) &nbsp; · &nbsp; [Email updates](https://youtube-rs.gettarane.workers.dev/#release) &nbsp; · &nbsp; [Changelog](CHANGELOG.md) · [Known issues](KNOWN_ISSUES.md)
 
-**[▶ Watch the 40-second demo](https://youtube-rs.gettarane.workers.dev/#demo)** · [Open MP4](https://youtube-rs.gettarane.workers.dev/demo.mp4)
+**[▶ Watch the 16-second beta demo](https://youtube-rs.gettarane.workers.dev/#demo)** · [Open MP4](https://youtube-rs.gettarane.workers.dev/tour.mp4)
 
-[![Video preview of the home feed. Play the demo on the website.](site/public/demo.jpg)](https://youtube-rs.gettarane.workers.dev/#demo)
+[![Video preview of the home feed. Play the demo on the website.](site/public/cover.jpg)](https://youtube-rs.gettarane.workers.dev/#demo)
 
 ## Install the beta
 
-[0.5.0-beta.4.playback.5](https://github.com/manish0467/youtube-rs/releases/tag/v0.5.0-beta.4.playback.5) adds automatic recovery for interrupted videos and Shorts. Downloads require repository access while the beta is private. [Verify the checksum](docs/distribution.md#check-your-download) before installing.
+[0.5.0-beta.5](https://github.com/manish0467/youtube-rs/releases/tag/v0.5.0-beta.5) is published under our previous name, **youtube-rs**. If you use playback.5, upgrade manually using the same package format. [Verify the checksum](docs/distribution.md#check-your-download) before installing.
 
 | Platform | Choose a package |
 | --- | --- |
-| Windows x64 | [Installer](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-setup-x86_64.exe) or [portable ZIP](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-windows-x86_64.zip). Both are unsigned. |
-| macOS on Apple silicon | [DMG](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-macos-arm64.dmg) or [ZIP](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-macos-arm64.zip). Ad hoc signed without Apple notarization. |
-| Ubuntu / Debian x86_64 | [Download the DEB](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.deb) and run `sudo apt install ./youtube-rs-linux-x86_64.deb` in the download folder. |
-| Arch / EndeavourOS x86_64 | [Arch package](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-bin-0.5.0beta.4.playback.5-1-x86_64.pkg.tar.zst) · [Install with pacman](docs/distribution.md#arch-linux) |
-| Fedora / openSUSE x86_64 | [RPM](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-0.5.0.beta.4.playback.5-1.x86_64.rpm) · [Install with DNF or Zypper](docs/distribution.md#fedora-and-opensuse) |
-| Other Linux x86_64 | [AppImage](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.AppImage) or [tarball](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/youtube-rs-linux-x86_64.tar.gz). See [runtime requirements](docs/distribution.md#linux-packages). |
+| Windows x64 | [Installer](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-setup-x86_64.exe) or [portable ZIP](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-windows-x86_64.zip). Both are unsigned. |
+| macOS on Apple silicon | [DMG](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-macos-arm64.dmg) or [ZIP](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-macos-arm64.zip). Ad hoc signed without Apple notarization. |
+| Ubuntu / Debian x86_64 | [Download the DEB](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-linux-x86_64.deb) and run `sudo apt install ./youtube-rs-linux-x86_64.deb` in the download folder. |
+| Arch / EndeavourOS x86_64 | [Arch package](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-bin-0.5.0beta.5-1-x86_64.pkg.tar.zst) · [Install with pacman](docs/distribution.md#arch-linux) |
+| Fedora / openSUSE x86_64 | [RPM](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-0.5.0.beta.5-1.x86_64.rpm) · [Install with DNF or Zypper](docs/distribution.md#fedora-and-opensuse) |
+| Other Linux x86_64 | [AppImage](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-linux-x86_64.AppImage) or [tarball](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/youtube-rs-linux-x86_64.tar.gz). See [runtime requirements](docs/distribution.md#linux-packages). |
 
-The Arch and RPM packages were built locally from the release tarball. Use [their separate checksums](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.4.playback.5/SHA256SUMS-linux-extra.txt). Installation on the target distributions is still pending.
+[Checksums for all nine packages](https://github.com/manish0467/youtube-rs/releases/download/v0.5.0-beta.5/SHA256SUMS.txt) · [Corresponding source](https://github.com/manish0467/youtube-rs/tree/v0.5.0-beta.5) · [Third-party notices](THIRD_PARTY.md)
 
 ## Explore the app
+
+The tour and screenshots show the earlier youtube-rs interface. The crab icon and Rsht name appear in the next build.
+
+| Keep a video in view | Browse new releases |
+| --- | --- |
+| ![Mini-player over the home feed](site/public/mini.jpg) | ![Music discovery view](site/public/explore.jpg) |
 
 ![Watch with an Up Next queue and theater, captions and mini-player controls](docs/readme/desktop/watch.png)
 
@@ -73,7 +79,7 @@ Press `?` for the shortcut guide. Leave text fields and dismiss dialogs before u
 
 ## Building from Source
 
-youtube-rs uses Rust, egui and libmpv.
+Rsht uses Rust, egui and libmpv.
 
 ### Prerequisites
 - **Rust** (stable toolchain)
@@ -106,4 +112,4 @@ Read [CONTRIBUTING](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.m
 
 Based on [ytm-rs](https://github.com/grapedjuice/ytm-rs) by grapedjuice and contributors. Distributed under [GPL-3.0-only](LICENSE). See [NOTICE](NOTICE) and [third-party components](THIRD_PARTY.md).
 
-Independent of Google and YouTube. See [names and artwork](TRADEMARK.md) and [privacy](PRIVACY.md). The website counts opted-in desktop sessions. [Choose beta invitations or a release email](https://youtube-rs.gettarane.workers.dev/#release).
+Independent of Google and YouTube. See [names and artwork](TRADEMARK.md) and [privacy](PRIVACY.md). The website counts opted-in desktop sessions. A separate setting shares usage statistics. Both options default to off. [Choose beta invitations or a release email](https://youtube-rs.gettarane.workers.dev/#release).

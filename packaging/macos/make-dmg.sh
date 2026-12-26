@@ -33,8 +33,8 @@ cat > "$APP/Contents/Info.plist" << EOF
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleName</key><string>YouTube</string>
-  <key>CFBundleDisplayName</key><string>YouTube</string>
+  <key>CFBundleName</key><string>Rsht</string>
+  <key>CFBundleDisplayName</key><string>Rsht</string>
   <key>CFBundleIdentifier</key><string>com.manish0467.youtube-rs</string>
   <key>CFBundleVersion</key><string>${VERSION}</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
@@ -53,6 +53,8 @@ dylibbundler -od -b \
   -d "$APP/Contents/Frameworks" \
   -p "@executable_path/../Frameworks/"
 
+python3 packaging/macos/native-notices.py "$APP"
+
 # Sign after rewriting library paths. This provides no Apple publisher identity.
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
@@ -65,7 +67,7 @@ mkdir -p "$DMG_STAGE"
 cp -R "$APP" "$DMG_STAGE/"
 ln -s /Applications "$DMG_STAGE/Applications"
 hdiutil create \
-  -volname "YouTube (${VERSION})" \
+  -volname "Rsht (${VERSION})" \
   -srcfolder "$DMG_STAGE" \
   -ov -format UDZO \
   youtube-rs-macos-arm64.dmg

@@ -81,6 +81,7 @@ impl DownloadQuality {
 #[serde(default)]
 pub struct YtSettings {
     pub share_activity: bool,
+    pub usage_id: Option<String>,
     // Time management
     pub data_saver: bool,
     pub shorts_limit_enabled: bool,
@@ -126,6 +127,7 @@ impl Default for YtSettings {
         Self {
             data_saver: false,
             share_activity: false,
+            usage_id: None,
             shorts_limit_enabled: false,
             shorts_limit_mins: 60,
             notif_desktop: false,
@@ -842,6 +844,11 @@ fn show_privacy_tab(app: &mut App, ui: &mut Ui) -> bool {
                 app.backend.set_yt_incognito(inc);
             }
             dirty |= toggle_setting_row(ui, crate::tr!("yt-share-activity"), crate::tr!("yt-share-activity-desc"), &mut app.yt.settings.share_activity);
+            let mut enabled = app.yt.settings.usage_id.is_some();
+            if toggle_setting_row(ui, crate::tr!("yt-share-usage"), crate::tr!("yt-share-usage-desc"), &mut enabled) {
+                app.yt.settings.usage_id = enabled.then(|| uuid::Uuid::new_v4().to_string());
+                dirty = true;
+            }
         });
     });
 
@@ -1070,7 +1077,8 @@ fn show_advanced_tab(app: &mut App, ui: &mut Ui) {
         ui.vertical(|ui| {
             ui.label(
                 RichText::new(format!(
-                    "youtube-rs {}  •  {}/{}",
+                    "{} {}  •  {}/{}",
+                    crate::tr!("app-display-name"),
                     env!("CARGO_PKG_VERSION"),
                     std::env::consts::OS,
                     std::env::consts::ARCH

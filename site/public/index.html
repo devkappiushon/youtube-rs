@@ -3,11 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <title>youtube-rs — Video and music for your desktop</title>
+    <title>Rsht — Video and music for your desktop</title>
     <meta
       name="description"
       content="A native desktop player for YouTube and YouTube Music. Watch in a floating window, browse Shorts, or follow synced lyrics. For Windows, macOS and Linux."
     />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Rsht" />
+    <meta property="og:title" content="Rsht — Video and music for your desktop" />
+    <meta property="og:description" content="Keep a video in view while you work. Switch to music with one shortcut. Available in beta for Windows, macOS and Linux." />
+    <meta property="og:url" content="https://youtube-rs.gettarane.workers.dev/" />
+    <meta property="og:image" content="https://youtube-rs.gettarane.workers.dev/share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Rsht crab on an orange record. Video and music for your desktop." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="apple-touch-icon" href="./icon.png" />
     <meta name="theme-color" content="#f7f3e8" />
     <link rel="icon" href="./mark.svg" />
     <link rel="stylesheet" href="./styles.css" />
@@ -16,7 +27,7 @@
   <body>
     <header>
       <a class="brand" href="./"
-        ><img src="./mark.svg" width="44" height="36" alt="" />youtube-rs</a
+        ><img src="./mark.svg" width="44" height="44" alt="" />Rsht</a
       >
       <nav aria-label="Primary">
         <a href="#demo">Demo</a><a href="#features">Features</a><a href="#release">Get updates</a
@@ -34,8 +45,8 @@
             >
           </h1>
           <p>
-            One desktop app for YouTube and YouTube Music. Switch between modes
-            with one keyboard shortcut.
+            Keep a tutorial above your notes, then switch to your music queue
+            with one shortcut. Rsht is an independent desktop app for YouTube and YouTube Music.
           </p>
           <a class="action" href="#release"
             >Get email updates <span aria-hidden="true">↘</span></a
@@ -88,13 +99,12 @@
       <section id="demo" class="details" aria-labelledby="demo-title">
         <h2 id="demo-title">See it in action<span>.</span></h2>
         <p id="demo-summary">
-          Browse the home feed, open the mini-player and jump from Shorts to
-          Music in this 40-second silent tour.
+          Browse the feed, keep a video playing in the mini-player and explore Music in this 16-second silent tour of the earlier youtube-rs beta.
         </p>
-        <video controls playsinline preload="none" poster="./demo.jpg"
-          width="1882" height="1006" aria-labelledby="demo-title"
-          aria-describedby="demo-summary" src="./demo.mp4">
-          <a href="./demo.mp4">Open the demo video (MP4)</a>
+        <video controls playsinline preload="none" poster="./cover.jpg"
+          width="1600" height="900" aria-labelledby="demo-title"
+          aria-describedby="demo-summary" src="./tour.mp4">
+          <a href="./tour.mp4">Open the demo video (MP4)</a>
         </video>
       </section>
       <section id="features" class="details">
@@ -107,8 +117,7 @@
           <div>
             <dt>Keep a video in view <kbd>Alt + P</kbd></dt>
             <dd>
-              Float the player above your notes. Press again to return to the
-              Watch page.
+              Pin the app above your other windows. Press again to unpin it.
             </dd>
           </div>
           <div>
@@ -138,6 +147,7 @@
         <h2>Get updates<span>.</span></h2>
         <p id="availability">Get a beta invitation or a one-time email when the desktop app launches.</p>
         <div id="downloads" hidden>
+          <p>Rsht was previously called youtube-rs. The beta.5 installer and app still use the earlier name.</p>
           <div id="channels" role="group" aria-label="Release channel"></div>
           <div id="packages"></div>
           <p id="verification"></p>
@@ -170,14 +180,22 @@
         <p>
           We store your email, signup time and selected updates in Cloudflare D1.
           Signing up again adds any new selections. Our email provider processes your address to deliver notices. We keep a local hash of the address and delivery status until mailings finish to prevent duplicates. To change preferences or leave
-          the list, <a href="mailto:alenboshdev@gmail.com?subject=youtube-rs%20waitlist">email the maintainer</a>
+          the list, <a href="mailto:alenboshdev@gmail.com?subject=Rsht%20waitlist">email the maintainer</a>
           from the address you used.
         </p>
         <p>
           The online count estimates active desktop app sessions. Testers who
           opt in send a temporary random ID every 45 seconds. Sessions drop out
           after 100 seconds of silence. Visiting this website does not count.
-          The counter is separate from the email list.
+          We retain daily peak counts separately from the email list.
+        </p>
+        <p>
+          A separate, optional setting shares a random installation ID, operating
+          system and app version to measure daily and monthly use. Cloudflare D1
+          stores the hashed ID, most recent day, OS and version. We remove these
+          records after 90 inactive days and keep aggregate totals. Both settings
+          are off by default and pause in Incognito and while the app is hidden.
+          Neither sends your account details or viewing history.
         </p>
         <p>
           Cloudflare handles requests and can see your IP address.

@@ -22,3 +22,7 @@ codegen-units = 1
 
 # Standalone crate: not part of the desktop app's build.
 [workspace]
+
+# Only the JavaScript date API is needed here.
+[patch.crates-io]
+worker = { path = "../vendor/worker" }

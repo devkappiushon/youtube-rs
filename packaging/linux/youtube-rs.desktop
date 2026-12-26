@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=YouTube
+Name=Rsht
 GenericName=YouTube Desktop Client
 Comment=Native Rust YouTube and YouTube Music desktop client
 Exec=youtube-rs %U

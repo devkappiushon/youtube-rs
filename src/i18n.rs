@@ -111,7 +111,8 @@ pub fn resolve(picked: Option<&str>) -> &'static str {
 }
 
 fn active() -> &'static Active {
-    ACTIVE.get_or_init(|| Active { lang: "en-US", pseudo: false })
+    // The initial window title is read before storage supplies the saved locale.
+    ACTIVE.get().unwrap_or(&Active { lang: "en-US", pseudo: false })
 }
 
 /// The language this run shows (one of [`LANGUAGES`]).

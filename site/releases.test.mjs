@@ -44,3 +44,13 @@ test("preview routes, no private token, stable default and readable fallback", a
   assert.equal((await get("/download")).headers.get("location"),"https://example.org/#release");
   assert.equal(await (await get("/api/latest")).json(),null);
 });
+
+test("source is available alongside packages but never counts as an install", () => {
+  const row = release("v0.6.0", 14);
+  row.assets.push(asset("rsht-source.tar.gz"));
+  const data = catalog([row]);
+  assert.equal(data.downloads, 3);
+  assert.ok(data.stable.assets.source.url.endsWith("/v0.6.0/rsht-source.tar.gz"));
+  row.assets.shift();
+  assert.equal(catalog([row]).stable, null);
+});

@@ -739,7 +739,6 @@ impl App {
         self.mini.request(false);
         self.yt.watch_drawer_open = false;
         self.music_mode = !self.music_mode;
-        self.window_title = if self.music_mode { "YT Music" } else { "YouTube" }.to_owned();
         if self.music_mode {
             self.yt.stop_hover();
             self.yt.hover_player = None;

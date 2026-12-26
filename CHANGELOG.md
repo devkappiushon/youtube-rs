@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 (unreleased)
+
+- Introduced the Rsht display name while retaining existing install paths.
+- Backported the GLib string iterator fix and replaced unmaintained build macros.
+- Updated Tao and expanded third-party notices and release checks.
+
 ## 0.5.0-beta.5
 
 - Upgraded the embedded QuickJS runtime and isolated the new bytecode cache from older versions.

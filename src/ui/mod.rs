@@ -492,6 +492,7 @@ pub struct App {
     yt: YoutubeState,
     yt_repaint_bound: bool,
     app_activity: app_activity::Activity,
+    usage: app_activity::Usage,
     pub(super) music_mode: bool,
     audio: AudioHandle,
     ch: Channels,
@@ -1218,6 +1219,7 @@ impl App {
             yt,
             yt_repaint_bound: false,
             app_activity: Default::default(),
+            usage: Default::default(),
             music_mode: get("music_mode").is_some_and(|v| v == "1"),
             audio,
             ch,
@@ -1409,7 +1411,7 @@ impl App {
             disable_rtss,
             app_icon,
             tray: None,
-            window_title: if get("music_mode").is_some_and(|v| v == "1") { "YT Music" } else { "YouTube" }.to_owned(),
+            window_title: crate::tr!("app-display-name").to_owned(),
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             media_controls: get("media_controls").is_none_or(|v| v == "1"),
             notifier: None,
@@ -2313,7 +2315,11 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
-        self.app_activity.update(self.yt.settings.share_activity && !self.yt.incognito && !self.window_hidden, ctx, &self.backend);
+        let visible = !self.yt.incognito && !self.window_hidden;
+        self.app_activity.update(self.yt.settings.share_activity && visible, ctx, &self.backend);
+        if visible {
+            self.usage.update(self.yt.settings.usage_id.as_deref(), ctx, &self.backend);
+        }
         if !self.yt_repaint_bound {
             self.yt.bind_repaint(ctx.clone());
             self.yt_repaint_bound = true;

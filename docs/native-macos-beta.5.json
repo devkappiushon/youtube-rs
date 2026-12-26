@@ -1,0 +1,430 @@
+[
+  {
+    "formula": "brotli",
+    "version": "1.2.1",
+    "libraries": [
+      "libbrotlicommon.1.2.1.dylib",
+      "libbrotlidec.1.2.1.dylib"
+    ],
+    "license": "MIT",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/b/brotli.rb",
+    "source": "https://github.com/google/brotli/archive/refs/tags/v1.2.1.tar.gz"
+  },
+  {
+    "formula": "dav1d",
+    "version": "1.5.5",
+    "libraries": [
+      "libdav1d.7.dylib"
+    ],
+    "license": "BSD-2-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/d/dav1d.rb",
+    "source": "https://code.videolan.org/videolan/dav1d/-/archive/1.5.5/dav1d-1.5.5.tar.bz2"
+  },
+  {
+    "formula": "ffmpeg",
+    "version": "9.1_1",
+    "libraries": [
+      "libavcodec.63.24.100.dylib",
+      "libavdevice.63.5.100.dylib",
+      "libavfilter.12.8.100.dylib",
+      "libavformat.63.16.100.dylib",
+      "libavutil.61.19.100.dylib",
+      "libswresample.7.6.100.dylib",
+      "libswscale.10.5.100.dylib"
+    ],
+    "license": "GPL-3.0-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/f/ffmpeg.rb",
+    "source": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz"
+  },
+  {
+    "formula": "fontconfig",
+    "version": "2.18.4",
+    "libraries": [
+      "libfontconfig.1.dylib"
+    ],
+    "license": "all_of: [ \"HPND-sell-variant\", \"Unicode-3.0\", \"MIT-Modern-Variant\", \"MIT\", :public_domain, ]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/f/fontconfig.rb",
+    "source": "https://gitlab.freedesktop.org/fontconfig/fontconfig/-/archive/2.18.4/fontconfig-2.18.4.tar.gz"
+  },
+  {
+    "formula": "freetype",
+    "version": "2.15.0",
+    "libraries": [
+      "libfreetype.6.dylib"
+    ],
+    "license": "FTL",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/f/freetype.rb",
+    "source": "https://downloads.sourceforge.net/project/freetype/freetype2/2.15.0/freetype-2.15.0.tar.xz"
+  },
+  {
+    "formula": "fribidi",
+    "version": "1.0.18",
+    "libraries": [
+      "libfribidi.0.dylib"
+    ],
+    "license": "all_of: [\"GPL-2.0-or-later\", \"LGPL-2.1-or-later\"]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/f/fribidi.rb",
+    "source": "https://github.com/fribidi/fribidi/releases/download/v1.0.18/fribidi-1.0.18.tar.xz"
+  },
+  {
+    "formula": "gettext",
+    "version": "1.0",
+    "libraries": [
+      "libintl.8.dylib"
+    ],
+    "license": "all_of: [ \"GPL-3.0-or-later\", \"LGPL-2.1-or-later\", ]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/g/gettext.rb",
+    "source": "https://ftpmirror.gnu.org/gettext/gettext-1.0.tar.gz"
+  },
+  {
+    "formula": "glib",
+    "version": "2.90.2",
+    "libraries": [
+      "libglib-2.0.0.dylib"
+    ],
+    "license": "LGPL-2.1-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/950c748785bfc18eb12fef465c5f17d5f38683c5/Formula/g/glib.rb",
+    "source": "https://download.gnome.org/sources/glib/2.90/glib-2.90.2.tar.xz"
+  },
+  {
+    "formula": "graphite2",
+    "version": "1.3.15",
+    "libraries": [
+      "libgraphite2.3.3.1.dylib"
+    ],
+    "license": "any_of: [\"MIT\", \"MPL-2.0\", \"LGPL-2.1-or-later\", \"GPL-2.0-or-later\"]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/g/graphite2.rb",
+    "source": "https://github.com/silnrsi/graphite/releases/download/1.3.15/graphite2-1.3.15.tgz"
+  },
+  {
+    "formula": "harfbuzz",
+    "version": "15.2.0",
+    "libraries": [
+      "libharfbuzz.0.dylib"
+    ],
+    "license": "MIT",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/h/harfbuzz.rb",
+    "source": "https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz"
+  },
+  {
+    "formula": "jpeg-turbo",
+    "version": "3.2.1",
+    "libraries": [
+      "libjpeg.8.3.2.dylib"
+    ],
+    "license": "all_of: [ \"IJG\", \"Zlib\", \"BSD-3-Clause\", ]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/87e201ba3a3ed590c94c9436c484c4c42b48da8f/Formula/j/jpeg-turbo.rb",
+    "source": "https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/3.2.1/libjpeg-turbo-3.2.1.tar.gz"
+  },
+  {
+    "formula": "lame",
+    "version": "4.1",
+    "libraries": [
+      "libmp3lame.0.dylib"
+    ],
+    "license": "LGPL-2.0-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/l/lame.rb",
+    "source": "https://downloads.sourceforge.net/project/lame/lame/4.1/lame-4.1.tar.gz"
+  },
+  {
+    "formula": "libarchive",
+    "version": "3.8.11",
+    "libraries": [
+      "libarchive.13.dylib"
+    ],
+    "license": "BSD-2-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/a2078df71e42fd7ab252c943d53de1432470b771/Formula/lib/libarchive.rb",
+    "source": "https://www.libarchive.org/downloads/libarchive-3.8.11.tar.xz"
+  },
+  {
+    "formula": "libass",
+    "version": "0.17.5_1",
+    "libraries": [
+      "libass.9.dylib"
+    ],
+    "license": "ISC",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libass.rb",
+    "source": "https://github.com/libass/libass/releases/download/0.17.5/libass-0.17.5.tar.xz"
+  },
+  {
+    "formula": "libb2",
+    "version": "0.98.1",
+    "libraries": [
+      "libb2.1.dylib"
+    ],
+    "license": "CC0-1.0",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libb2.rb",
+    "source": "https://github.com/BLAKE2/libb2/releases/download/v0.98.1/libb2-0.98.1.tar.gz"
+  },
+  {
+    "formula": "libbluray",
+    "version": "1.5.0",
+    "libraries": [
+      "libbluray.4.dylib"
+    ],
+    "license": "LGPL-2.1-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libbluray.rb",
+    "source": "https://download.videolan.org/videolan/libbluray/1.5.0/libbluray-1.5.0.tar.xz"
+  },
+  {
+    "formula": "libplacebo",
+    "version": "7.387.0",
+    "libraries": [
+      "libplacebo.387.dylib"
+    ],
+    "license": "LGPL-2.1-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libplacebo.rb",
+    "source": "https://code.videolan.org/videolan/libplacebo/-/archive/v7.387.0/libplacebo-v7.387.0.tar.bz2"
+  },
+  {
+    "formula": "libpng",
+    "version": "1.6.59",
+    "libraries": [
+      "libpng16.16.dylib"
+    ],
+    "license": "libpng-2.0",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libpng.rb",
+    "source": "https://downloads.sourceforge.net/project/libpng/libpng16/1.6.59/libpng-1.6.59.tar.xz"
+  },
+  {
+    "formula": "libsamplerate",
+    "version": "0.2.2",
+    "libraries": [
+      "libsamplerate.0.2.2.dylib"
+    ],
+    "license": "BSD-2-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libsamplerate.rb",
+    "source": "https://github.com/libsndfile/libsamplerate/releases/download/0.2.2/libsamplerate-0.2.2.tar.xz"
+  },
+  {
+    "formula": "libudfread",
+    "version": "1.2.0",
+    "libraries": [
+      "libudfread.3.dylib"
+    ],
+    "license": "LGPL-2.1-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libudfread.rb",
+    "source": "https://download.videolan.org/videolan/libudfread/libudfread-1.2.0.tar.xz"
+  },
+  {
+    "formula": "libunibreak",
+    "version": "8.0.1",
+    "libraries": [
+      "libunibreak.8.dylib"
+    ],
+    "license": "Zlib",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libunibreak.rb",
+    "source": "https://github.com/adah1972/libunibreak/releases/download/libunibreak_8_0_1/libunibreak-8.0.1.tar.gz"
+  },
+  {
+    "formula": "libvmaf",
+    "version": "3.2.1",
+    "libraries": [
+      "libvmaf.3.dylib"
+    ],
+    "license": "BSD-2-Clause-Patent",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libvmaf.rb",
+    "source": "https://github.com/Netflix/vmaf/archive/refs/tags/v3.2.1.tar.gz"
+  },
+  {
+    "formula": "libvpx",
+    "version": "1.17.0",
+    "libraries": [
+      "libvpx.12.dylib"
+    ],
+    "license": "BSD-3-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/lib/libvpx.rb",
+    "source": "https://github.com/webmproject/libvpx/archive/refs/tags/v1.17.0.tar.gz"
+  },
+  {
+    "formula": "little-cms2",
+    "version": "2.20",
+    "libraries": [
+      "liblcms2.2.dylib"
+    ],
+    "license": "MIT",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/l/little-cms2.rb",
+    "source": "https://downloads.sourceforge.net/project/lcms/lcms/2.20/lcms2-2.20.tar.gz"
+  },
+  {
+    "formula": "luajit",
+    "version": "2.1.1795877850",
+    "libraries": [
+      "libluajit-5.1.2.1.1795877850.dylib"
+    ],
+    "license": "MIT",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/l/luajit.rb",
+    "source": "https://github.com/LuaJIT/LuaJIT/archive/b82d612fe6d4d9901e63cb9fb9d7ddd201b03180.tar.gz"
+  },
+  {
+    "formula": "lz4",
+    "version": "1.11.1",
+    "libraries": [
+      "liblz4.1.11.1.dylib"
+    ],
+    "license": "BSD-2-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/l/lz4.rb",
+    "source": "https://github.com/lz4/lz4/archive/refs/tags/v1.11.1.tar.gz"
+  },
+  {
+    "formula": "mpg123",
+    "version": "1.34.1",
+    "libraries": [
+      "libmpg123.0.dylib"
+    ],
+    "license": "LGPL-2.1-only",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/m/mpg123.rb",
+    "source": "https://www.mpg123.de/download/mpg123-1.34.1.tar.bz2"
+  },
+  {
+    "formula": "mpv",
+    "version": "0.42.0_1",
+    "libraries": [
+      "libmpv.2.dylib"
+    ],
+    "license": "all_of: [\"GPL-2.0-or-later\", \"LGPL-2.1-or-later\"]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/m/mpv.rb",
+    "source": "https://github.com/mpv-player/mpv/archive/refs/tags/v0.42.0.tar.gz"
+  },
+  {
+    "formula": "mujs",
+    "version": "1.3.11",
+    "libraries": [
+      "libmujs.dylib"
+    ],
+    "license": "ISC",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/m/mujs.rb",
+    "source": "https://mujs.com/downloads/mujs-1.3.11.tar.gz"
+  },
+  {
+    "formula": "openssl@4",
+    "version": "4.1.1",
+    "libraries": [
+      "libcrypto.4.dylib",
+      "libssl.4.dylib"
+    ],
+    "license": "Apache-2.0",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/o/openssl@4.rb",
+    "source": "https://github.com/openssl/openssl/releases/download/openssl-4.1.1/openssl-4.1.1.tar.gz"
+  },
+  {
+    "formula": "opus",
+    "version": "1.6.1",
+    "libraries": [
+      "libopus.0.dylib"
+    ],
+    "license": "BSD-3-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/o/opus.rb",
+    "source": "https://ftp.osuosl.org/pub/xiph/releases/opus/opus-1.6.1.tar.gz"
+  },
+  {
+    "formula": "pcre2",
+    "version": "10.49",
+    "libraries": [
+      "libpcre2-8.0.dylib"
+    ],
+    "license": "BSD-3-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/b4f1c2495a956ee3c38e7ee0107acb3748d083c1/Formula/p/pcre2.rb",
+    "source": "https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2"
+  },
+  {
+    "formula": "rubberband",
+    "version": "4.0.0",
+    "libraries": [
+      "librubberband.3.dylib"
+    ],
+    "license": "GPL-2.0-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/r/rubberband.rb",
+    "source": "https://breakfastquay.com/files/releases/rubberband-4.0.0.tar.bz2"
+  },
+  {
+    "formula": "shaderc",
+    "version": "2026.5",
+    "libraries": [
+      "libshaderc_shared.1.dylib"
+    ],
+    "license": "Apache-2.0",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/s/shaderc.rb",
+    "source": "https://github.com/google/shaderc/archive/refs/tags/v2026.5.tar.gz"
+  },
+  {
+    "formula": "svt-av1",
+    "version": "4.3.0",
+    "libraries": [
+      "libSvtAv1Enc.4.3.0.dylib"
+    ],
+    "license": "BSD-3-Clause",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/s/svt-av1.rb",
+    "source": "https://gitlab.com/AOMediaCodec/SVT-AV1/-/archive/v4.3.0/SVT-AV1-v4.3.0.tar.bz2"
+  },
+  {
+    "formula": "uchardet",
+    "version": "0.0.8",
+    "libraries": [
+      "libuchardet.0.0.8.dylib"
+    ],
+    "license": "any_of: [\"MPL-1.1\", \"GPL-2.0-or-later\", \"LGPL-2.1-or-later\"]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/u/uchardet.rb",
+    "source": "https://www.freedesktop.org/software/uchardet/releases/uchardet-0.0.8.tar.xz"
+  },
+  {
+    "formula": "vulkan-loader",
+    "version": "1.4.363.0",
+    "libraries": [
+      "libvulkan.1.4.363.dylib"
+    ],
+    "license": "Apache-2.0",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/29bbc8cde8168a971c532374a5ddeff28c8b8e4d/Formula/v/vulkan-loader.rb",
+    "source": "https://github.com/KhronosGroup/Vulkan-Loader/archive/refs/tags/vulkan-sdk-1.4.363.0.tar.gz"
+  },
+  {
+    "formula": "x264",
+    "version": "r3222",
+    "libraries": [
+      "libx264.165.dylib"
+    ],
+    "license": "GPL-2.0-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/x/x264.rb",
+    "source": "https://code.videolan.org/videolan/x264.git"
+  },
+  {
+    "formula": "x265",
+    "version": "4.4",
+    "libraries": [
+      "libx265.224.dylib"
+    ],
+    "license": "GPL-2.0-or-later",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/x/x265.rb",
+    "source": "https://github.com/Multicorewareinc/x265/releases/download/4.4/x265_4.4.tar.gz"
+  },
+  {
+    "formula": "xz",
+    "version": "5.8.5",
+    "libraries": [
+      "liblzma.5.dylib"
+    ],
+    "license": "all_of: [ \"0BSD\", \"GPL-2.0-or-later\", ]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/x/xz.rb",
+    "source": "https://github.com/tukaani-project/xz/releases/download/v5.8.5/xz-5.8.5.tar.gz"
+  },
+  {
+    "formula": "zimg",
+    "version": "3.0.6",
+    "libraries": [
+      "libzimg.2.dylib"
+    ],
+    "license": "WTFPL",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/z/zimg.rb",
+    "source": "https://github.com/sekrit-twc/zimg/archive/refs/tags/release-3.0.6.tar.gz"
+  },
+  {
+    "formula": "zstd",
+    "version": "1.6.0",
+    "libraries": [
+      "libzstd.1.6.0.dylib"
+    ],
+    "license": "all_of: [ { any_of: [\"BSD-3-Clause\", \"GPL-2.0-only\"] }, \"BSD-2-Clause\", \"MIT\", ]",
+    "recipe": "https://github.com/Homebrew/homebrew-core/blob/438ad60a70e5d0c464d16763a0188f6ac830fe39/Formula/z/zstd.rb",
+    "source": "https://github.com/meta/zstd/archive/refs/tags/v1.6.0.tar.gz"
+  }
+]

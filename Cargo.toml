@@ -1,6 +1,6 @@
 [package]
 name = "youtube-rs"
-version = "0.5.0-beta.5"
+version = "0.5.0"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/manish0467/youtube-rs"
@@ -37,7 +37,7 @@ sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.157"
 souvlaki = "0.8.3"
-tao = "0.37.1"
+tao = "0.37.2"
 tempfile = "3.27.0"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs"] }
 wry = "0.57.0"
@@ -172,3 +172,8 @@ winresource = "0.1.31"
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }
 winit = { path = "vendor/winit" }
+glib = { path = "vendor/glib" }
+glib-macros = { path = "vendor/glib-macros" }
+gtk3-macros = { path = "vendor/gtk3-macros" }
+lofty = { path = "vendor/lofty" }
+keyring = { path = "vendor/keyring" }

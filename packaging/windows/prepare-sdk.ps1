@@ -11,6 +11,7 @@ if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $expected) { throw "mpv S
 if ($LASTEXITCODE -ne 0) { throw "mpv extraction failed" }
 $dll = Get-ChildItem -Path $mpvDir -Recurse -Filter "libmpv-2.dll" | Select-Object -First 1
 if (-not $dll) { throw "Could not locate libmpv-2.dll in $mpvDir" }
+if ((Get-FileHash $dll.FullName -Algorithm SHA256).Hash -ne "0cdea144d82472c0fa7b74e6184d30cbea123d2bcad9f4f8dec9bded4fccb62a") { throw "Unexpected libmpv DLL" }
 if ($dll.DirectoryName -ne $mpvDir) { Copy-Item $dll.FullName (Join-Path $mpvDir "libmpv-2.dll") -Force }
 $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
 $vsPath = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath

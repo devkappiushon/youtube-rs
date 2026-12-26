@@ -2,6 +2,7 @@ const REPO = 'manish0467/youtube-rs';
 const CACHE_SECONDS = 600;
 
 const TARGETS = {
+  source: "rsht-source.tar.gz",
   windows: 'youtube-rs-setup-x86_64.exe',
   'windows-zip': 'youtube-rs-windows-x86_64.zip',
   macos: 'youtube-rs-macos-arm64.dmg',
@@ -52,9 +53,9 @@ export function catalog(rows) {
       const file = row.assets?.find(a => a.name === name && a.state === "uploaded" && a.size > 0);
       if (!file) continue;
       assets[target] = {name, size: file.size, url: `https://github.com/${REPO}/releases/download/${tag}/${name}`};
-      if (!target.startsWith("checksums")) result.downloads += file.download_count || 0;
+      if (target !== "source" && !target.startsWith("checksums")) result.downloads += file.download_count || 0;
     }
-    if (!assets.checksums || !Object.keys(assets).some(k => !k.startsWith("checksums"))) continue;
+    if (!assets.checksums || !Object.keys(assets).some(k => k !== "source" && !k.startsWith("checksums"))) continue;
     const previous = result[channel];
     if (!previous || row.published_at > previous.published) {
       result[channel] = {tag, version, published: row.published_at, prerelease: row.prerelease,

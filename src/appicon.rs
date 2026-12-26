@@ -30,7 +30,6 @@ pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
     Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/classic.png") },
-    variant!("official", || "YT Music"),
     variant!("smilering", || crate::tr!("settings-app-icon-smile-ring")),
     variant!("gear", || crate::tr!("settings-app-icon-rust-gear")),
     variant!("wave", || crate::tr!("settings-app-icon-waveform")),
@@ -823,8 +822,8 @@ mod tests {
     #[test]
     fn classic_and_the_others_are_about_as_wide_in_the_dock() {
         let width = |id| visible_width(&inset(&get(id).rgba(256).unwrap(), get(id).dock_body()));
-        let (classic, official) = (width(CLASSIC), width("official"));
-        assert!(classic.abs_diff(official) <= 8, "classic {classic}, official {official}");
+        let (classic, gear) = (width(CLASSIC), width("gear"));
+        assert!(classic.abs_diff(gear) <= 8, "classic {classic}, gear {gear}");
     }
 
     const MACOS_ICON: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/assets/icon/icon-macos.png");

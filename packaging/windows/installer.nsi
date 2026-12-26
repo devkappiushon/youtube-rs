@@ -11,7 +11,7 @@
   !define STAGE_DIR "..\..\dist\stage"
 !endif
 
-Name "youtube-rs ${VERSION}"
+Name "Rsht ${VERSION}"
 OutFile "..\..\youtube-rs-setup-x86_64.exe"
 Unicode True
 InstallDir "$LOCALAPPDATA\Programs\youtube-rs"
@@ -23,7 +23,7 @@ SetCompressor /SOLID lzma
 !define MUI_UNICON "..\..\assets\icon\icon.ico"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\youtube-rs.exe"
-!define MUI_FINISHPAGE_RUN_TEXT "Launch youtube-rs"
+!define MUI_FINISHPAGE_RUN_TEXT "Launch Rsht"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -35,7 +35,7 @@ SetCompressor /SOLID lzma
 
 !insertmacro MUI_LANGUAGE "English"
 
-Section "youtube-rs (required)" SecMain
+Section "Rsht (required)" SecMain
   SectionIn RO
   SetOutPath "$INSTDIR"
   File "${STAGE_DIR}\youtube-rs.exe"
@@ -55,7 +55,7 @@ Section "youtube-rs (required)" SecMain
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   ${GetSize} "$INSTDIR" "/S=0K" $0 $1 $2
   IntFmt $0 "0x%08X" $0
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\youtube-rs" "DisplayName" "youtube-rs"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\youtube-rs" "DisplayName" "Rsht"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\youtube-rs" "DisplayVersion" "${VERSION}"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\youtube-rs" "Publisher" "manish0467"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\youtube-rs" "DisplayIcon" "$INSTDIR\youtube-rs.exe"

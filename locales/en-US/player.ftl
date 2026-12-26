@@ -125,5 +125,7 @@ yt-key-switch = YouTube / Music
 
 yt-share-activity = Include me in the website’s online count
 yt-share-activity-desc = Send a random session ID every 45 seconds while the app is open. Paused in Incognito and when hidden in the tray. No account or viewing details.
+yt-share-usage = Share app usage statistics
+yt-share-usage-desc = Send a random installation ID, OS and app version to count active and returning installations. Paused in Incognito and when hidden. The server keeps a hashed ID for 90 days after last use. Turn off to reset your ID.
 yt-live-edge = ● LIVE
 yt-go-live = Go live

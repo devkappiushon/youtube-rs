@@ -149,7 +149,7 @@ impl Media {
     }
 
     fn attach(&self) -> Option<MediaControls> {
-        let config = PlatformConfig { display_name: "youtube-rs", dbus_name: "youtube_rs", desktop_entry: Some("youtube-rs"), hwnd: self.hwnd };
+        let config = PlatformConfig { display_name: crate::tr!("app-display-name"), dbus_name: "youtube_rs", desktop_entry: Some("youtube-rs"), hwnd: self.hwnd };
         let mut controls = MediaControls::new(config).map_err(|e| log::warn!("media controls unavailable: {e:?}")).ok()?;
         let (tx, wake, direct) = (self.tx.clone(), self.wake.clone(), self.direct.clone());
         controls

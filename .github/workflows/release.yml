@@ -8,6 +8,10 @@ on:
       tag:
         description: 'Release tag (e.g. v0.5.0-beta.1)'
         required: true
+      build_only:
+        description: 'Build and validate without creating a release'
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -42,14 +46,22 @@ jobs:
             result=$?
             test "$result" = 2
           fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
       - name: Check release selection and notification safeguards
         run: |
           node site/releases.test.mjs
+          node site/usage.test.mjs
           python3 -B -m unittest discover -s site -p 'test_*.py'
       - name: Audit locked dependencies
         run: |
           cargo install cargo-audit --locked --version 0.22.2
           cargo audit
+          python3 packaging/audit-vendor.py
+          for lock in server/Cargo.lock lyrics-server/Cargo.lock server/smoke/Cargo.lock; do
+            cargo audit --no-fetch --file "$lock"
+          done
 
   build-linux:
     needs: [version, checks]
@@ -69,6 +81,10 @@ jobs:
         run: cargo build --release --locked
       - name: Collect third-party notices
         run: python3 packaging/notices.py
+      - name: Bundle desktop source and locked Rust dependencies
+        run: |
+          bash packaging/source.sh
+          mv dist/rsht-source.tar.gz .
       - name: Package Linux tarball, DEB, AppImage, Arch and RPM
         run: |
           TAG="$RELEASE_TAG"
@@ -77,12 +93,20 @@ jobs:
           bash packaging/linux/make-deb.sh "$VER"
           bash packaging/linux/make-appimage.sh
           bash packaging/linux/make-extra.sh "$TAG"
+      - name: Check package upgrade from beta.5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.5.0-beta.5 -R "$GITHUB_REPOSITORY" -D dist/baseline -p "*linux*.deb" -p "*linux*.tar.gz"
+          python3 packaging/check-upgrade.py dist/baseline .
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 1
           if-no-files-found: error
           name: youtube-rs-linux-x86_64
           path: |
+            rsht-source.tar.gz
             youtube-rs-linux-x86_64.tar.gz
             youtube-rs-linux-x86_64.deb
             youtube-rs-linux-x86_64.AppImage
@@ -112,6 +136,13 @@ jobs:
         shell: pwsh
         run: |
           ./packaging/windows/package.ps1
+      - name: Check package upgrade from beta.5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.5.0-beta.5 -R "$GITHUB_REPOSITORY" -D dist/baseline -p "*windows*.zip" -p "*setup*.exe"
+          python packaging/check-upgrade.py dist/baseline .
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 1
@@ -142,6 +173,13 @@ jobs:
           TAG="$RELEASE_TAG"
           VER="${TAG#v}"
           bash packaging/macos/make-dmg.sh "$VER"
+      - name: Check package upgrade from beta.5
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.5.0-beta.5 -R "$GITHUB_REPOSITORY" -D dist/baseline -p "*macos*.zip"
+          python3 packaging/check-upgrade.py dist/baseline .
       - uses: actions/upload-artifact@v4
         with:
           retention-days: 1
@@ -151,13 +189,14 @@ jobs:
             youtube-rs-macos-arm64.dmg
             youtube-rs-macos-arm64.zip
 
-  publish:
+  prepare-draft:
+    if: github.event_name == 'push' || !inputs.build_only
     permissions:
       contents: write
       id-token: write
       attestations: write
       artifact-metadata: write
-    name: Publish GitHub Release
+    name: Prepare draft GitHub release
     needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-24.04
     steps:
@@ -165,11 +204,11 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
-      - name: Require all nine packages and generate SHA256SUMS
+      - name: Require all nine packages and source, then generate SHA256SUMS
         run: |
           cd artifacts
           ver="${RELEASE_TAG#v}"
-          files=("youtube-rs-bin-${ver//-/}-1-x86_64.pkg.tar.zst"
+          files=(rsht-source.tar.gz "youtube-rs-bin-${ver//-/}-1-x86_64.pkg.tar.zst"
                  "youtube-rs-${ver//-/.}-1.x86_64.rpm"
                  youtube-rs-linux-x86_64.{tar.gz,deb,AppImage}
                  youtube-rs-setup-x86_64.exe youtube-rs-windows-x86_64.zip
@@ -183,16 +222,18 @@ jobs:
         uses: actions/attest@v4
         with:
           subject-path: artifacts/*
-      - name: Create Release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ inputs.tag || github.ref_name }}
-          target_commitish: ${{ github.sha }}
-          prerelease: ${{ contains(inputs.tag || github.ref_name, '-') }}
-          generate_release_notes: true
-          fail_on_unmatched_files: true
-          overwrite_files: false
-          body: |
-            [Installation and verification](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/docs/distribution.md) · [Known issues](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/KNOWN_ISSUES.md) · [Changelog](https://github.com/${{ github.repository }}/blob/${{ github.sha }}/CHANGELOG.md)
-            Windows packages are unsigned. The Apple silicon macOS build is ad hoc signed and has no Apple notarization.
-          files: artifacts/*
+      - name: Create a new draft without modifying existing releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_SHA"
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          [Installation and verification]($base/docs/distribution.md) · [Known issues]($base/KNOWN_ISSUES.md) · [Changelog]($base/CHANGELOG.md)
+          [Desktop source and Rust dependencies](https://github.com/$GITHUB_REPOSITORY/releases/download/$RELEASE_TAG/rsht-source.tar.gz) · [Native components and notices]($base/THIRD_PARTY.md)
+
+          Windows packages are unsigned. The Apple silicon macOS build is ad hoc signed and has no Apple notarization.
+          EOF
+          flags=()
+          if [[ "$RELEASE_TAG" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$RELEASE_TAG" artifacts/* --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --draft "${flags[@]}" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"

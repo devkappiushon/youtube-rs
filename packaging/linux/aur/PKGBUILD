@@ -1,7 +1,7 @@
 # Maintainer: manish0467 <manish0467@users.noreply.github.com>
 pkgname=youtube-rs-bin
-pkgver=0.5.0beta.4.playback.5
-_tag=v0.5.0-beta.4.playback.5
+pkgver=0.5.0beta.5
+_tag=v0.5.0-beta.5
 pkgrel=1
 pkgdesc="Native Rust desktop client for YouTube and YouTube Music powered by libmpv"
 arch=('x86_64')
@@ -14,7 +14,7 @@ provides=('youtube-rs')
 conflicts=('youtube-rs')
 source=("youtube-rs-${_tag}.tar.gz::${url}/releases/download/${_tag}/youtube-rs-linux-x86_64.tar.gz")
 options=('!strip' '!debug')
-sha256sums=('53af3360925552cd585c4e9b94d85fa364ae9a103441b62f55e9f3d72f17c25b')
+sha256sums=('ce00b2792c3f33c878bea1abf0b991b6e7bf9c37c2a35f482357abb30a1e58d1')
 
 package() {
   cd "${srcdir}/youtube-rs-linux-x86_64"

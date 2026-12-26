@@ -83,6 +83,7 @@ function link(label, url) {
 function selectRelease(release, selected) {
   for (const item of document.querySelectorAll("#channels button"))
     item.setAttribute("aria-pressed", String(item === selected));
+  document.querySelector("#downloads > p").hidden = release.tag !== "v0.5.0-beta.5";
   const packages = document.querySelector("#packages");
   packages.replaceChildren();
   for (const [title, description, targets] of platforms) {
@@ -103,7 +104,7 @@ function selectRelease(release, selected) {
   if (release.assets["checksums-extra"])
     info.append(" · ", link("Arch and RPM checksums", release.assets["checksums-extra"].url));
   info.append(" · ", link("Release notes", repo + "/releases/tag/" + release.tag),
-    " · ", link("Source", repo + "/tree/" + release.tag),
+    " · ", link("Source", release.assets.source?.url ?? (repo + "/tree/" + release.tag)),
     " · ", link("Install guide", repo + "/blob/main/docs/distribution.md"));
 }
 

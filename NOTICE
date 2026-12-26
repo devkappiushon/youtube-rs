@@ -1,13 +1,13 @@
-youtube-rs | Native desktop video and music player
+Rsht (youtube-rs) | Native desktop video and music player
 
 This project is a modified version of ytm-rs by grapedjuice and contributors.
 Upstream source: https://github.com/grapedjuice/ytm-rs
 Project source: https://github.com/manish0467/youtube-rs
 Maintainer: manish0467
 
-Changes through December 19, 2026 include a video-first desktop interface,
+Changes through December 25, 2026 include a video-first desktop interface,
 libmpv playback, Shorts, a Music switch, keyboard controls, distribution
-scripts and a separate website. See CHANGELOG.md and the commit history
+scripts, Rsht branding and a separate website. See CHANGELOG.md and the commit history
 for dates, modifications and individual contributors.
 
 This project's code is distributed under the GNU General Public License

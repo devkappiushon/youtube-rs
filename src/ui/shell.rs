@@ -599,27 +599,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             ui.add_space(6.0);
             ui.multiply_opacity(a);
         }
-        let r = if !app.music_mode {
-            // Classic YouTube logo: red rounded rectangle with centered white play triangle.
-            let (r, _) = ui.allocate_exact_size(vec2(30.0, 22.0), Sense::hover());
-            ui.painter().rect_filled(r, egui::CornerRadius::same(6), Color32::from_rgb(255, 0, 0));
-            widgets::play_triangle(ui, r.center() + vec2(0.8, 0.0), 4.8, Color32::WHITE);
-            r
-        } else {
-            // YouTube Music logo: red circle with inner white ring + play triangle.
-            let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
-            ui.painter().circle_filled(r.center(), 16.0, theme::RED);
-            ui.painter().circle_stroke(r.center(), 9.5, egui::Stroke::new(1.6, Color32::WHITE));
-            widgets::play_triangle(ui, r.center() + vec2(0.5, 0.0), 4.6, Color32::WHITE);
-            r
-        };
+        let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
+        egui::Image::from_bytes("bytes://rsht.png", include_bytes!("../../site/badge/classic.png").as_slice()).paint_at(ui, r);
         if cfg!(target_os = "macos") {
             ui.multiply_opacity(a);
         }
         ui.add_space(6.0);
         let logo = app.look().app.top_bar.clone();
         let text_r = if !app.music_mode {
-            ui.label(egui::RichText::new("YouTube").font(theme::bold(19.5)).color(theme::text())).rect
+            ui.label(egui::RichText::new(crate::tr!("app-display-name")).font(theme::bold(19.5)).color(theme::text())).rect
         } else if logo.logo_text.is_empty() {
             ui.label(egui::RichText::new("Music").font(theme::bold(22.0)).color(theme::text())).rect
         } else {
@@ -1129,7 +1117,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::SPARKLES, 18.0, theme::text());
             if a > 0.0 {
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
-                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("youtube-rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
+                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("{} {v}", crate::tr!("app-display-name")), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
             }
             if resp.clicked() && available {
                 app.notes_dialog = Some(super::notes::NotesDialog { version: v.clone(), ready: true });
@@ -1425,15 +1413,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             }
             ui.add_space(4.0);
             let (lr, lresp) = ui.allocate_exact_size(vec2(106.0, 32.0), Sense::click());
-            let badge = Rect::from_center_size(pos2(lr.left() + 15.0, lr.center().y), vec2(26.0, 18.0));
-            ui.painter().rect_filled(badge, egui::CornerRadius::same(5), Color32::from_rgb(255, 0, 51));
-            let c = badge.center();
-            ui.painter().add(egui::Shape::convex_polygon(
-                vec![pos2(c.x - 3.5, c.y - 4.5), pos2(c.x - 3.5, c.y + 4.5), pos2(c.x + 5.0, c.y)],
-                Color32::WHITE,
-                egui::Stroke::NONE,
-            ));
-            ui.painter().text(pos2(badge.right() + 6.0, lr.center().y), Align2::LEFT_CENTER, "YouTube", theme::bold(17.5), Color32::WHITE);
+            let badge = Rect::from_center_size(pos2(lr.left() + 15.0, lr.center().y), vec2(28.0, 28.0));
+            egui::Image::from_bytes("bytes://rsht.png", include_bytes!("../../site/badge/classic.png").as_slice()).paint_at(ui, badge);
+            ui.painter().text(pos2(badge.right() + 6.0, lr.center().y), Align2::LEFT_CENTER, crate::tr!("app-display-name"), theme::bold(17.5), Color32::WHITE);
             if lresp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                 app.yt.watch_drawer_open = false;
                 app.actions.push(Action::Go(Page::YouTube(super::YtPage::Home)));

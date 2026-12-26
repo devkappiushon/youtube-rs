@@ -1,6 +1,6 @@
 # Privacy
 
-youtube-rs has no accounts of its own. Starting with 0.5.0-beta.4, the app no longer sends account details or online status to Neon. Earlier builds could send your email, name, channel handle, app version and operating system on sign-in and a random session ID for the online count. Updating stops future reporting. It does not erase previous reports.
+Rsht (formerly youtube-rs) has no accounts of its own. Starting with 0.5.0-beta.4, the app no longer sends account details or online status to Neon. Earlier builds could send your email, name, channel handle, app version and operating system on sign-in and a random session ID for the online count. Updating stops future reporting. It does not erase previous reports.
 
 Shorts can request up to six upcoming videos from YouTube. Temporary media is removed when you leave Shorts or quit normally. Enable Data saver to disable preloading.
 
@@ -26,7 +26,11 @@ The app uses the following services:
 - **Discord**, through the Discord app on your PC, when **Show what I'm playing on Discord** is on.
 - **AirPlay speakers on your local network**, only when **Settings › Playback › Find speakers on your network** is on: the app looks for them (mDNS), and the one you pick in Play on receives the music you play, the app's name and your PC's network address. Nothing leaves your local network.
 
-The desktop counter is optional and off by default. Under Settings → Privacy, “Include me in the website’s online count” sends a temporary random session ID to the youtube-rs Cloudflare Worker every 45 seconds. The app stops sending it in Incognito, when hidden in the tray, when disabled or on exit. The ID changes when participation resumes. The server stops counting it after 100 seconds without an update and schedules expired records for deletion. The counter does not receive your account, email, searches or viewing history. No crash reports are sent.
+The desktop counter is optional and off by default. Under Settings → Privacy, “Include me in the website’s online count” sends a temporary random session ID to the youtube-rs Cloudflare Worker every 45 seconds. The app stops sending it in Incognito, when hidden in the tray, when disabled or on exit. The ID changes when participation resumes. The server stops counting it after 100 seconds without an update and schedules expired records for deletion. The counter does not receive your account, email, searches or viewing history. No crash reports are sent. The service retains the highest concurrent session count observed each UTC day.
+
+**Share app usage statistics** is a separate opt-in in Settings → Privacy. It defaults to off, including for people already using the live counter. Enabling it creates a random installation ID in local settings. When the app is visible outside Incognito, it sends that ID, OS family and app version to the same Cloudflare Worker on startup and on a new UTC day. Failed reports retry after five minutes while active. The service hashes the ID before storing it in D1 with the latest UTC day, OS and version. The ID is pseudonymous and separate from the live session ID. The analytics tables contain no signup addresses, account data or media history. Cloudflare can see the requesting IP address.
+
+Turning sharing off clears the local installation ID and stops future reports. Already submitted reports remain subject to the daily cleanup of records inactive for 90 UTC days. Aggregate daily counts are retained without an expiration date. Re-enabling sharing creates a fresh ID. The maintainer can see aggregate statistics for new, returning and active installations, OS, version and peak sessions. Website visitors see only the current session estimate.
 
 
 ## Website
@@ -37,4 +41,4 @@ The public counter shows an estimated number of active, opted-in desktop session
 
 [Cloudflare](https://www.cloudflare.com/privacypolicy/) delivers the page and handles network requests, including IP addresses. The site serves its own fonts and scripts. External links are subject to the destination service's policies.
 
-For privacy questions or to request removal of an older Neon report, contact the [maintainer](https://github.com/manish0467) privately. Do not post your email address, account history or session details in an issue.
+For privacy questions or to request removal of an older Neon report, contact the [maintainer](mailto:alenboshdev@gmail.com) privately. Do not post your email address, account history or session details in an issue.

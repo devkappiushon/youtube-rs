@@ -1,3 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 54 44">
-<path d="M16 2l10 10L39 2" stroke="#222322" stroke-width="4" stroke-linecap="round" fill="none"/>
-<rect y="9" width="54" height="35" rx="10" fill="#e94322"/><rect x="5" y="14" width="34" height="25" rx="6" fill="#fff7e6"/><path d="M18 19v15l12-7.5z" fill="#222322"/><g fill="#222322"><circle cx="46" cy="21" r="3"/><circle cx="46" cy="31" r="3"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Rsht crab">
+  <defs>
+    <linearGradient id="shell" x2="0" y2="1"><stop stop-color="#ffab52"/><stop offset="1" stop-color="#fb4d29"/></linearGradient>
+    <g id="side">
+      <path d="M79 131Q42 139 39 98M76 150Q38 148 30 176M81 167Q50 171 50 200M98 179Q74 192 78 215" fill="none" stroke="#ff6336" stroke-width="13" stroke-linecap="round"/>
+      <path d="M54 113C15 111 11 61 51 43L55 77 80 55Q101 99 54 113Z" fill="url(#shell)"/>
+    </g>
+  </defs>
+  <rect x="7" y="7" width="242" height="242" rx="57" fill="#181d28"/>
+  <use href="#side"/><use href="#side" transform="translate(256) scale(-1 1)"/>
+  <path d="M60 146C60 77 196 77 196 146C196 210 60 210 60 146Z" fill="url(#shell)"/>
+  <g fill="#181d28"><rect x="93" y="124" width="12" height="20" rx="6"/><rect x="151" y="124" width="12" height="20" rx="6"/></g>
+  <path d="M115 154q13 16 26 0" fill="none" stroke="#181d28" stroke-width="7" stroke-linecap="round"/>
+  <path d="M111 66v8m17-25v27m17-16v12" stroke="#fff3d7" stroke-width="9" stroke-linecap="round"/>
+</svg>
