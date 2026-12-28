@@ -27,6 +27,18 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Linux'
+        with:
+          node-version: 24
+
+      - name: Check repository tooling and source labels
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --prefix .github/scripts --ignore-scripts --no-audit
+          npm audit --prefix .github/scripts --audit-level=moderate
+          node .github/scripts/check-labeler.cjs
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy

@@ -76,7 +76,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y \
             libmpv-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev \
-            libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm libfuse2t64 rpm
+            libxdo-dev libayatana-appindicator3-dev libdbus-1-dev nasm libfuse2t64 rpm \
+            meson ninja-build autoconf automake libtool zlib1g-dev libzstd-dev
       - name: Build release
         run: cargo build --release --locked
       - name: Collect third-party notices
@@ -93,6 +94,12 @@ jobs:
           bash packaging/linux/make-deb.sh "$VER"
           bash packaging/linux/make-appimage.sh
           bash packaging/linux/make-extra.sh "$TAG"
+      - name: Test AppImage relinking with modified FUSE
+        run: |
+          tar -xzf rsht-source.tar.gz -C dist rsht-source/native-sources
+          bash packaging/linux/relink-appimage.sh youtube-rs-linux-x86_64.AppImage \
+            dist/test-relinked.AppImage dist/rsht-source/native-sources packaging/linux/relink-test.patch
+          grep -aqF -- '-rsht-relink-test' dist/test-relinked.AppImage
       - name: Check package upgrade from beta.5
         shell: bash
         env:

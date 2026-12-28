@@ -1,3 +1,7 @@
+from contextlib import closing
+import io
+import json
+from pathlib import Path
 import sqlite3
 import unittest
 from unittest.mock import Mock, patch
@@ -14,15 +18,44 @@ class TestMail(unittest.TestCase):
         notify.audience("launch")
         self.assertIn("WHERE launch=1", run.call_args.args[0][-1])
 
-    @patch("notify.audience", return_value=["test@example.org"])
+    @patch("notify.subprocess.run")
+    def test_unsupported_rows_do_not_block_other_recipients(self, run):
+        cases = json.loads(Path(__file__).with_name("signup-cases.json").read_text())
+        run.return_value.stdout = json.dumps([{"results": [{"email": a} for a in cases]}])
+        with patch("builtins.print") as output:
+            self.assertEqual(notify.audience("launch"), sorted(a for a in cases if cases[a]))
+        output.assert_called_once()
+        self.assertNotIn("@", str(output.call_args))
+
+    @patch("notify.subprocess.run")
     @patch("notify.smtplib.SMTP_SSL")
     @patch("sys.argv", ["notify.py", "beta"])
-    def test_preview(self, smtp, audience):
+    def test_preview(self, smtp, run):
+        run.return_value.stdout = '[{"results":[{"total":1}]}]'
         notify.main()
+        self.assertEqual(run.call_args.args[0][-1], "SELECT COUNT(*) AS total FROM waitlist WHERE beta=1")
         smtp.assert_not_called()
 
+    @patch("sys.argv", ["notify.py", "launch", "--send", "v1.0.0"])
+    @patch("notify.subprocess.run")
+    @patch("notify.urlopen")
+    def test_verify_public_release_before_reading_recipients(self, fetch, run):
+        fetch.side_effect = [
+            io.BytesIO(b'null'),
+            io.BytesIO(b'{"tag":"v1.0.0","prerelease":false}'),
+            io.BytesIO(b'{"draft":true}'),
+        ]
+        with self.assertRaisesRegex(SystemExit, "website"):
+            notify.main()
+        request = fetch.call_args.args[0]
+        self.assertEqual(request.full_url, notify.SITE + "/api/latest?channel=stable")
+        self.assertEqual(request.get_header("User-agent"), "Rsht-Notifications/1.0")
+        with self.assertRaisesRegex(SystemExit, "public GitHub release"):
+            notify.main()
+        run.assert_not_called()
+
     def test_send_once_per_topic_even_after_interruption(self):
-        with sqlite3.connect(":memory:") as db:
+        with closing(sqlite3.connect(":memory:")) as db:
             smtp = Mock()
             args = (["test@example.org"], db, smtp, "sender@example.org")
             self.assertEqual(notify.notify("beta", "v1.0.0-beta.1", *args), 1)

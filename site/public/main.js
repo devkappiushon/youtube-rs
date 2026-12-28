@@ -13,6 +13,31 @@ for (const control of controls) {
   });
 }
 
+const trailer = document.querySelector("#demo video");
+const scenes = document.querySelector(".scenes");
+const chapters = [...scenes.querySelectorAll("button")];
+if (trailer.canPlayType("video/mp4")) {
+  scenes.hidden = false;
+  if (matchMedia("(max-width: 600px)").matches)
+    trailer.poster = "./trailer-square.jpg";
+  const play = time => {
+    trailer.currentTime = time;
+    trailer.play().catch(() => trailer.focus());
+  };
+  document.querySelector(".watch").addEventListener("click", event => {
+    if (!event.ctrlKey && !event.metaKey && !event.shiftKey) play(0);
+  });
+  for (const chapter of chapters)
+    chapter.onclick = () => play(Number(chapter.dataset.time));
+  function highlight() {
+    const current = chapters.findLast(item => Number(item.dataset.time) <= trailer.currentTime);
+    for (const item of chapters)
+      item.setAttribute("aria-current", String(item === current));
+  }
+  trailer.addEventListener("timeupdate", highlight);
+  highlight();
+}
+
 const live = document.querySelector("#live");
 async function refreshCount() {
   if (document.hidden || location.hostname.endsWith(".github.io")) return;
@@ -103,6 +128,10 @@ function selectRelease(release, selected) {
   info.replaceChildren(link("SHA-256 checksums", release.assets.checksums.url));
   if (release.assets["checksums-extra"])
     info.append(" · ", link("Arch and RPM checksums", release.assets["checksums-extra"].url));
+  if (release.assets["mac-notices"])
+    info.append(" · ", link("Mac notices and sources", release.assets["mac-notices"].url));
+  if (release.assets["checksums-mac"])
+    info.append(" · ", link("Mac supplement checksum", release.assets["checksums-mac"].url));
   info.append(" · ", link("Release notes", repo + "/releases/tag/" + release.tag),
     " · ", link("Source", release.assets.source?.url ?? (repo + "/tree/" + release.tag)),
     " · ", link("Install guide", repo + "/blob/main/docs/distribution.md"));

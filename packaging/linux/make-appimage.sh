@@ -14,6 +14,7 @@ mkdir -p \
 mkdir -p "$APPDIR/usr/share/doc/youtube-rs"
 install -m644 LICENSE THIRD_PARTY.md dist/THIRD_PARTY.txt "$APPDIR/usr/share/doc/youtube-rs/"
 install -m644 packaging/native/appimage/LICENSE "$APPDIR/usr/share/doc/youtube-rs/appimage-runtime-LICENSE"
+cp -R packaging/native/appimage "$APPDIR/usr/share/doc/youtube-rs/runtime"
 touch "$APPDIR/usr/bin/appimage.txt"
 install -m 0755 target/release/youtube-rs "$APPDIR/usr/bin/youtube-rs"
 install -m 0644 packaging/linux/youtube-rs.desktop "$APPDIR/youtube-rs.desktop"

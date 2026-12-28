@@ -1,5 +1,6 @@
 """One beta invitation and one launch notice per opted-in address. Preview by default."""
 import argparse
+from contextlib import closing
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 import getpass
@@ -8,11 +9,12 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import smtplib
 import sqlite3
 import ssl
 import subprocess
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 SITE = "https://youtube-rs.gettarane.workers.dev"
 REPO = "https://github.com/manish0467/youtube-rs"
@@ -21,20 +23,47 @@ SMTP_HOST = "smtp.gmail.com"
 CHANNELS = {"beta": "beta", "launch": "stable"}
 
 
-def audience(topic):
+def release_info(url):
+    request = Request(url, headers={"User-Agent": "Rsht-Notifications/1.0", "Accept": "application/json"})
+    with urlopen(request, timeout=15) as response:
+        return json.load(response)
+
+
+def supported_email(email):
+    """Keep in sync with the Worker, including for older D1 rows."""
+    local, _, domain = email.partition("@")
+    if len(email) > 254 or len(local) > 64 or not all(
+        re.fullmatch(r"[a-z0-9!#$%&'*+/=?^_`{|}~-]+", part) for part in local.split(".")
+    ):
+        return False
+    labels = domain.split(".")
+    return len(labels) >= 2 and not labels[-1].isdigit() and all(
+        re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label) for label in labels
+    )
+
+
+def selection(topic, *, count_only):
     if topic not in CHANNELS:
         raise ValueError("Unknown audience")
-    query = f"SELECT email FROM waitlist WHERE {topic}=1 ORDER BY email"
+    columns = "COUNT(*) AS total" if count_only else "email"
+    query = f"SELECT {columns} FROM waitlist WHERE {topic}=1"
+    executable = os.getenv("WRANGLER") or shutil.which("wrangler")
+    command = [executable] if executable else ["npx", "--offline", "--yes", "wrangler@4.173.1"]
     result = subprocess.run(
-        [os.getenv("WRANGLER", "wrangler"), "d1", "execute", "youtube-rs-waitlist",
+        [*command, "d1", "execute", "youtube-rs-waitlist",
          "--remote", "--json", "--command", query],
-        cwd=Path(__file__).parent, check=True, capture_output=True, text=True,
+        cwd=Path(__file__).parent, check=True, capture_output=True, text=True, timeout=45,
     )
-    rows = json.loads(result.stdout)[0]["results"]
+    return json.loads(result.stdout)[0]["results"]
+
+
+def audience(topic):
+    rows = selection(topic, count_only=False)
     addresses = {row["email"].strip().lower() for row in rows}
-    if any(not re.fullmatch(r"[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}", a) for a in addresses):
-        raise SystemExit("Review unsupported addresses in D1 before sending.")
-    return sorted(addresses)
+    recipients = sorted(a for a in addresses if supported_email(a))
+    if len(recipients) != len(addresses):
+        print(f"Excluded {len(addresses) - len(recipients)} unsupported addresses. Review them in D1.")
+    return recipients
 
 
 def message(topic, tag, sender, recipient, *, test=False):
@@ -150,19 +179,21 @@ def main():
                 print(f"Disconnected while {stage}. Retrying with Gmail STARTTLS on port 587.")
         print(f"SMTP accepted the test for {SENDER}. Check the inbox and spam folder.")
         return
-    addresses = audience(args.topic)
-    print(f"{len(addresses)} opted in for {args.topic} before duplicate filtering.")
-    if not args.send or not addresses:
+    if not args.send:
+        total = selection(args.topic, count_only=True)[0]["total"]
+        print(f"{total} opted in for {args.topic} before address and duplicate filtering.")
         return
     channel = CHANNELS[args.topic]
-    with urlopen(f"{SITE}/api/latest?channel={channel}", timeout=15) as response:
-        release = json.load(response)
+    release = release_info(f"{SITE}/api/latest?channel={channel}")
     if not release or release["tag"] != args.send or release["prerelease"] != (channel == "beta"):
         raise SystemExit("The website does not offer this tag on the requested channel.")
-    with urlopen(f"https://api.github.com/repos/manish0467/youtube-rs/releases/tags/{args.send}", timeout=15) as response:
-        public = json.load(response)
+    public = release_info(f"https://api.github.com/repos/manish0467/youtube-rs/releases/tags/{args.send}")
     if public["draft"] or public["prerelease"] != release["prerelease"] or public["tag_name"] != args.send:
         raise SystemExit("Check the public GitHub release.")
+    addresses = audience(args.topic)
+    print(f"{len(addresses)} eligible for {args.topic} before duplicate filtering.")
+    if not addresses:
+        return
     print(message(args.topic, args.send, sender, "preview@example.org").get_body().get_content())
     if input("Type the release tag to send individual emails: ") != args.send:
         raise SystemExit("Canceled")
@@ -171,7 +202,7 @@ def main():
     secret = password()
     with connection() as smtp:
         smtp.login(os.getenv("SMTP_USER", sender), secret)
-        with sqlite3.connect(folder / "receipts.sqlite3") as db:
+        with closing(sqlite3.connect(folder / "receipts.sqlite3")) as db:
             count = notify(args.topic, args.send, addresses, db, smtp, sender)
     print(f"Sent {count} messages. Skipped {len(addresses)-count} existing receipts.")
 
@@ -181,5 +212,5 @@ if __name__ == "__main__":
         main()
     except smtplib.SMTPAuthenticationError:
         raise SystemExit("Login failed. Check the sender account and app password. No messages sent.") from None
-    except (OSError, subprocess.CalledProcessError, sqlite3.Error, ValueError, KeyError) as error:
+    except (OSError, subprocess.SubprocessError, sqlite3.Error, ValueError, KeyError) as error:
         raise SystemExit(f"{type(error).__name__}. Check configuration and pending receipts before retrying.") from None

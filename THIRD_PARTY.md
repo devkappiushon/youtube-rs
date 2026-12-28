@@ -1,5 +1,7 @@
 # Third-party components
 
+See the [0.5.0 native library review](docs/native-0.5.0.md) for source matches and outstanding checks.
+
 The source archive includes [local Rust dependency changes](vendor/README.md) with the upstream license files.
 
 The accompanying THIRD_PARTY.txt lists Cargo packages, declared licenses, upstream links and available notice files for this build. The lockfile records exact Rust versions. Patched crates are in vendor/.

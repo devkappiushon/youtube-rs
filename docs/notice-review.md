@@ -1,5 +1,7 @@
 # Desktop notice review
 
+For the current draft, see the [0.5.0 native library review](native-0.5.0.md).
+
 The original Linux scan flagged 46 missing top-level files, listed below for traceability. The Windows and macOS scans added 5 and 30 respectively. [Supplemental index](../packaging/licenses/index.json) maps those 81 package versions to license material. [The generator](../packaging/notices.py) also collects embedded font licenses, Cisco's OpenH264 license and nested QuickJS notices.
 
 | Target | Cargo packages including build and test dependencies | Without collected material |

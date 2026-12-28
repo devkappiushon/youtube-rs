@@ -4,6 +4,7 @@ The published Rust crate archives are the base for these local changes. The gene
 
 | Base crate | Change and removal condition |
 | --- | --- |
+| [zbus 5.19.0](https://crates.io/crates/zbus/5.19.0) | Rsht backport for [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html) in src/message/{field_code,fields,header}.rs. Consume unknown extension fields, reject reserved code zero and mask unknown flags. The [upstream fix](https://github.com/z-galaxy/zbus/pull/2251) uses the 6.x parser. Remove the patch, audit guard and Linux test dependency pin when AccessKit and AT-SPI support a fixed version (6.9.0 or later). |
 | [glib 0.18.5](https://crates.io/crates/glib/0.18.5) | Applied [gtk-rs #1343](https://github.com/gtk-rs/gtk-rs-core/pull/1343) to variant_iter.rs. The variadic output argument is now mutable. Remove when the GTK dependencies support GLib 0.20 or later. |
 | [glib-macros 0.18.5](https://crates.io/crates/glib-macros/0.18.5) and [gtk3-macros 0.18.2](https://crates.io/crates/gtk3-macros/0.18.2) | Use proc-macro-error3 in manifests and imports. Both earlier generations are unmaintained. Revisit with the GTK upgrade. |
 | [lofty 0.25.5](https://crates.io/crates/lofty/0.25.5) | Use pastey under the existing paste import. Added the matching upstream license files from packaging/licenses. Remove once Lofty switches macros. |

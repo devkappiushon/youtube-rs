@@ -138,6 +138,9 @@ panic = "unwind"
 [profile.dev.package."*"]
 opt-level = 2
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "5.19", default-features = false, features = ["async-io"] }
+
 [dev-dependencies]
 egui_system_font_provider = "0.37.0"
 # Paused time: a stalled download's 20 s pass at once in tests.
@@ -169,6 +172,7 @@ winresource = "0.1.31"
 # It also hears the X11 settings that come after it connects, and takes the cursor size
 # from them (#326): see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
 [patch.crates-io]
+zbus = { path = "vendor/zbus" }
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }
 winit = { path = "vendor/winit" }

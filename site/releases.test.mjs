@@ -47,10 +47,32 @@ test("preview routes, no private token, stable default and readable fallback", a
 
 test("source is available alongside packages but never counts as an install", () => {
   const row = release("v0.6.0", 14);
-  row.assets.push(asset("rsht-source.tar.gz"));
+  row.assets.push(asset("rsht-source.tar.gz"), asset("rsht-macos-additional-notices.tar.gz"),
+    asset("rsht-macos-additional-notices.tar.gz.sha256"));
   const data = catalog([row]);
   assert.equal(data.downloads, 3);
   assert.ok(data.stable.assets.source.url.endsWith("/v0.6.0/rsht-source.tar.gz"));
+  assert.ok(data.stable.assets["mac-notices"].url.endsWith("/rsht-macos-additional-notices.tar.gz"));
+  assert.ok(data.stable.assets["checksums-mac"].url.endsWith(".tar.gz.sha256"));
   row.assets.shift();
   assert.equal(catalog([row]).stable, null);
+});
+
+import {trailer} from "./src/trailer.js";
+
+test("trailer range fallback lets viewers jump to scenes", async () => {
+  const assets = {fetch: async () => new Response("abcde", {headers: {"Content-Length":"5"}})};
+  for (const [range,status,expected,body] of [
+    ["bytes=0-",206,"bytes 0-4/5","abcde"],
+    ["bytes=2-3",206,"bytes 2-3/5","cd"],
+    ["bytes=-2",206,"bytes 3-4/5","de"],
+    ["bytes=3-99",206,"bytes 3-4/5","de"],
+    ["bytes=5-",416,"bytes */5",""],
+    ["bytes=1-2,3-4",200,null,"abcde"],
+  ]) {
+    const response = await trailer(new Request("https://example.org/", {headers:{range}}), assets);
+    assert.equal(response.status,status);
+    assert.equal(response.headers.get("Content-Range"),expected);
+    assert.equal(await response.text(),body);
+  }
 });

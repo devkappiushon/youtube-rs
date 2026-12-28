@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (unreleased)
+## 0.5.0 · 2026-12-29
 
 - Introduced the Rsht display name while retaining existing install paths.
 - Backported the GLib string iterator fix and replaced unmaintained build macros.

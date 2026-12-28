@@ -4,11 +4,11 @@
 
 An independent desktop app for YouTube, Shorts and YouTube Music on Windows, macOS and Linux.
 
-**[Downloads](https://youtube-rs.gettarane.workers.dev/#release)** · [Install beta.5](#install-the-beta) &nbsp; · &nbsp; [Website](https://youtube-rs.gettarane.workers.dev/) &nbsp; · &nbsp; [Email updates](https://youtube-rs.gettarane.workers.dev/#release) &nbsp; · &nbsp; [Changelog](CHANGELOG.md) · [Known issues](KNOWN_ISSUES.md)
+[Website](https://youtube-rs.gettarane.workers.dev/) · [Install the beta](#install-the-beta) · [Release updates](https://youtube-rs.gettarane.workers.dev/#release) · [Changelog](CHANGELOG.md) · [Known issues](KNOWN_ISSUES.md)
 
-**[▶ Watch the 16-second beta demo](https://youtube-rs.gettarane.workers.dev/#demo)** · [Open MP4](https://youtube-rs.gettarane.workers.dev/tour.mp4)
+[![Watch the Rsht trailer. The beta home feed inside the Rsht trailer.](site/public/trailer.jpg)](https://youtube-rs.gettarane.workers.dev/#demo)
 
-[![Video preview of the home feed. Play the demo on the website.](site/public/cover.jpg)](https://youtube-rs.gettarane.workers.dev/#demo)
+**[▶ Watch the 30-second beta trailer](https://youtube-rs.gettarane.workers.dev/#demo)** · [Open MP4](https://youtube-rs.gettarane.workers.dev/rsht-Wide.mp4) · [Read the tour](site/public/trailer.vtt)
 
 ## Install the beta
 
@@ -27,7 +27,7 @@ An independent desktop app for YouTube, Shorts and YouTube Music on Windows, mac
 
 ## Explore the app
 
-The tour and screenshots show the earlier youtube-rs interface. The crab icon and Rsht name appear in the next build.
+The screenshots below show the earlier youtube-rs interface. The crab icon and Rsht name appear in the next build.
 
 | Keep a video in view | Browse new releases |
 | --- | --- |

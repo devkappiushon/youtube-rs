@@ -70,12 +70,14 @@ Use `SELECT email FROM waitlist WHERE beta = 1` for invitations or `SELECT email
 
 ### Send a one-time notification
 
-Use the same trusted computer and OS account for every run. Install Python 3 and authenticate Wrangler with access to the correct D1 account. Set `WRANGLER` to the executable path if needed. Review opt-ins and process outstanding removal requests first. Preview only displays the selected count.
+Use the same trusted computer and OS account for every run. Install Python 3 and authenticate Wrangler with access to the correct D1 account. Set `WRANGLER` to the executable path if needed. If Wrangler is absent from PATH, the sender can use an offline npm cache of Wrangler 4.173.1. Review opt-ins and process outstanding removal requests first. The following previews query only counts in D1. A person who selected both topics counts once in each preview.
 
 ```sh
 python3 site/notify.py beta
 python3 site/notify.py launch
 ```
+
+The counts include previously contacted addresses and older entries with unsupported email formats. In send mode, the script reports how many unsupported addresses it excludes before you confirm. Review these privately in D1. Never guess a correction or send to a different address without consent.
 
 Run `python3 site/notify.py beta --check-smtp` to check the TLS connection and authentication support without credentials, D1 or mail delivery. A successful probe does not verify the mailbox.
 

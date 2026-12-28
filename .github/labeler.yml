@@ -28,9 +28,12 @@
       - any-glob-to-any-file:
           - "src/{airplay,audio,hls,media}.rs"
           - "src/{airplay,audio,hls,media}/**"
-          - "src/{awake,chromecast,destination,jsc,m4a,node,opus,sponsorblock,stream,video,webmusic,ytdlp}.rs"
+          - "src/{awake,chromecast,destination,ffmpeg,player,jsc,m4a,node,opus,sponsorblock,stream,video,webmusic,ytdlp}.rs"
           - src/testdata/opus.webm
           - "src/ui/{ab_loop,playback,queue,resume,seek_wheel,shuffle,volume_wheel}.rs"
+          - src/ui/youtube/recovery.rs
+          - src/ui/youtube/short_cache.rs
+          - vendor/zbus/**
           - assets/ejs/**
           - vendor/souvlaki/**
 
@@ -40,6 +43,9 @@
           - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,macos,preset,renderer,rtss,shader,theme,tray,trim}.rs"
           - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,titlebar,vector,wheel}.rs"
           - src/ui/mini/**
+          - src/ui/yt_settings.rs
+          - "src/ui/youtube/{feed,live,miniplayer,mod,modals,shorts,watch}.rs"
+          - src/ui/youtube/shorts/**
           - assets/themes/**
 
 "area: library":
@@ -47,6 +53,7 @@
       - any-glob-to-any-file:
           - "src/{cache,downloads,playlist_export}.rs"
           - src/transfer/**
+          - src/ui/youtube/downloads.rs
           - "src/ui/{collections,find,lists,offline_playlists,ratings,related,saved,transfer,undo}.rs"
 
 "area: lyrics":
@@ -61,6 +68,8 @@
       - any-glob-to-any-file:
           - "src/{deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
           - src/scrobble_*.rs
+          - src/yt.rs
+          - src/ui/app_activity.rs
           - src/recognize/**
           - "src/ui/{account,integrations,jam,presence,recognize}.rs"
 

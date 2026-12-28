@@ -2,7 +2,7 @@
 
 **Hold the stable launch and broad promotion.** Resolve service permissions and distribution rights first. Review the already distributed beta as well. This is an engineering assessment, not legal clearance.
 
-Read the [permission request and submission notes](youtube-permission-request.md). The app retains its existing features while the request awaits review.
+Read the [permission request and submission notes](youtube-permission-request.md). The request is unsent. The proposed playback changes are conditional. See the [draft security audit](preflight-0.5.0.md).
 
 ## Service access and brand
 

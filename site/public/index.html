@@ -30,7 +30,7 @@
         ><img src="./mark.svg" width="44" height="44" alt="" />Rsht</a
       >
       <nav aria-label="Primary">
-        <a href="#demo">Demo</a><a href="#features">Features</a><a href="#release">Get updates</a
+        <a href="#demo">Trailer</a><a href="#features">Features</a><a href="#release">Get updates</a
         ><a href="#privacy">Privacy</a>
       </nav>
       <span class="status" id="live" hidden></span>
@@ -38,19 +38,21 @@
     <main>
       <section class="hero">
         <div class="intro">
-          <a class="tag" href="#release">Get updates</a>
+          <a class="tag" href="#release">Desktop app</a>
           <h1>
             Watch<span>.</span><br />Listen<span>.</span><br />Switch<span
               >.</span
             >
           </h1>
           <p>
-            Keep a tutorial above your notes, then switch to your music queue
-            with one shortcut. Rsht is an independent desktop app for YouTube and YouTube Music.
+            Watch videos, scroll Shorts and switch to YouTube Music with one shortcut. Rsht is an independent, open-source desktop app.
           </p>
+          <div class="hero-actions">
           <a class="action" href="#release"
             >Get email updates <span aria-hidden="true">↘</span></a
           >
+          <a class="watch" href="#demo"><span aria-hidden="true">▶</span> Watch trailer · 30s</a>
+          </div>
         </div>
         <figure>
           <div class="tv">
@@ -97,15 +99,30 @@
         <span>Windows</span><span>macOS</span><span>Linux</span>
       </div>
       <section id="demo" class="details" aria-labelledby="demo-title">
-        <h2 id="demo-title">See it in action<span>.</span></h2>
-        <p id="demo-summary">
-          Browse the feed, keep a video playing in the mini-player and explore Music in this 16-second silent tour of the earlier youtube-rs beta.
-        </p>
-        <video controls playsinline preload="none" poster="./cover.jpg"
-          width="1600" height="900" aria-labelledby="demo-title"
-          aria-describedby="demo-summary" src="./tour.mp4">
-          <a href="./tour.mp4">Open the demo video (MP4)</a>
-        </video>
+        <h2 id="demo-title">Meet Rsht<span>.</span></h2>
+        <p id="demo-summary">See the beta in action in 30 seconds. The tour mixes screen recordings with illustrated scenes.</p>
+        <div class="cinema">
+          <video controls playsinline preload="none" poster="./trailer.jpg"
+            width="1600" height="900" aria-labelledby="demo-title" aria-describedby="demo-summary">
+            <source media="(max-width: 600px)" src="./rsht-Square.mp4" type="video/mp4" />
+            <source src="./rsht-Wide.mp4" type="video/mp4" />
+            <track kind="captions" src="./trailer.vtt" srclang="en" label="English" />
+            <a href="./rsht-Wide.mp4">Open trailer (MP4)</a>
+          </video>
+          <div class="scenes" role="group" aria-label="Play a scene" hidden>
+            <button data-time="0"><time>0:00</time> Meet Rsht</button>
+            <button data-time="3"><time>0:03</time> Home feed</button>
+            <button data-time="8"><time>0:08</time> Shorts</button>
+            <button data-time="11"><time>0:11</time> Floating player</button>
+            <button data-time="16"><time>0:16</time> Music shortcut</button>
+            <button data-time="18"><time>0:18</time> Explore Music</button>
+            <button data-time="23"><time>0:23</time> Platforms</button>
+          </div>
+        </div>
+        <div class="trailer-links">
+          <a href="./rsht-Wide.mp4" download>Download trailer (MP4) ↓</a>
+          <a href="https://github.com/manish0467/youtube-rs">View on GitHub ↗</a>
+        </div>
       </section>
       <section id="features" class="details">
         <h2>At your fingertips<span>.</span></h2>

@@ -1,0 +1,8 @@
+--- a/lib/fuse.c
++++ b/lib/fuse.c
+@@ -5122,4 +5122,4 @@
+ const char *fuse_pkgversion(void)
+ {
+-	return PACKAGE_VERSION;
++	return PACKAGE_VERSION "-rsht-relink-test";
+ }

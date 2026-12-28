@@ -61,7 +61,7 @@ for package in sorted(metadata["packages"], key=lambda p: (p["name"], p["version
 
 # Include the pinned SDK notices only where that binary ships.
 if "windows" in host:
-    for component in ("mpv", "ffmpeg"):
+    for component in ("mpv", "ffmpeg", "openssl", "freetype"):
         for path in sorted((Path("packaging/native") / component).iterdir()):
             records.setdefault(path.read_text(encoding="utf-8").strip(), []).append(str(path))
 

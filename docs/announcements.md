@@ -16,7 +16,7 @@ Use this only for feedback on the design. Hold download promotion until the [rel
 
 ## Sharing kit
 
-Use the [1200 × 630 social card](../site/public/share.png) for link previews. Its [layout](../site/share.svg) references the [crab](../site/public/mark.svg). Rebuild with `rsvg-convert site/share.svg -o site/public/share.png` using Liberation Sans. Suggested alt text is “Rsht crab on an orange record. Video and music for Windows, macOS and Linux.” The preview appears after deployment. The [beta tour](../site/public/tour.mp4) shows earlier branding. Use the card alone until the footage and screenshots have been cleared.
+Use the [1200 × 630 social card](../site/public/share.png) for link previews. Its [layout](../site/share.svg) references the [crab](../site/public/mark.svg). Rebuild with `rsvg-convert site/share.svg -o site/public/share.png` using Liberation Sans. Suggested alt text is “Rsht crab on an orange record. Video and music for Windows, macOS and Linux.” The preview appears after deployment. The [30-second trailer](../site/public/rsht-Wide.mp4) mixes beta footage, animation and original music. Review visible third-party media before promotion. Use the [square version](../site/public/rsht-Square.mp4) for social feeds.
 
 ## Beta feedback request for desktop communities
 
@@ -42,7 +42,7 @@ Try the mini-player with I, then switch between video and Music with Ctrl+Shift+
 
 ## Short beta post
 
-I’m testing Rsht, an independent desktop app for YouTube, Shorts and Music. Watch the [16-second tour](https://youtube-rs.gettarane.workers.dev/#demo) and try the beta on Windows, Apple silicon or Linux. The installer still uses the old name, youtube-rs.
+I’m testing Rsht, an independent desktop app for YouTube, Shorts and Music. Watch the [30-second beta trailer](https://youtube-rs.gettarane.workers.dev/#demo) and try the beta on Windows, Apple silicon or Linux. The installer still uses the old name, youtube-rs.
 
 ## Stable launch email
 

@@ -1,3 +1,4 @@
+import { trailer } from "./trailer.js";
 import { expireUsage, recordUsage, sessionId } from "./usage.js";
 import { releases } from "./releases.js";
 import { signup } from "./signup.js";
@@ -35,6 +36,8 @@ export default {
       return new Response(null, {status: 405});
     if (["/api/latest", "/api/downloads.svg"].includes(url.pathname) || /^\/download(?:\/|$)/.test(url.pathname))
       return releases(request, env, ctx);
+    if (["/rsht-Wide.mp4", "/rsht-Square.mp4"].includes(url.pathname))
+      return trailer(request, env.ASSETS);
     return env.ASSETS.fetch(request);
   },
 };

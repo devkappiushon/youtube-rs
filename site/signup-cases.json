@@ -1,0 +1,16 @@
+{
+  "person@example.org": true,
+  "o'connor+beta@mail.example.co.uk": true,
+  "person@xn--bcher-kva.example": true,
+  "name..name@example.org": false,
+  "name@-example.org": false,
+  "name@example-.org": false,
+  "name@example..org": false,
+  "name@example": false,
+  "name@example.123": false,
+  "a@b@example.org": false,
+  "person@example.org\r\nBcc: someone@example.org": false,
+  "test,person@example.org": false,
+  "name\u0000@example.org": false,
+  "mé@example.org": false
+}

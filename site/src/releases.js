@@ -3,6 +3,8 @@ const CACHE_SECONDS = 600;
 
 const TARGETS = {
   source: "rsht-source.tar.gz",
+  "mac-notices": "rsht-macos-additional-notices.tar.gz",
+  "checksums-mac": "rsht-macos-additional-notices.tar.gz.sha256",
   windows: 'youtube-rs-setup-x86_64.exe',
   'windows-zip': 'youtube-rs-windows-x86_64.zip',
   macos: 'youtube-rs-macos-arm64.dmg',
@@ -36,6 +38,10 @@ function plainNotes(body) {
 }
 
 // Only public GitHub assets are eligible. Never attach repository credentials.
+function isPackage(key) {
+  return key !== "source" && key !== "mac-notices" && !key.startsWith("checksums");
+}
+
 export function catalog(rows) {
   const result = {stable: null, beta: null, downloads: 0};
   for (const row of rows) {
@@ -53,9 +59,9 @@ export function catalog(rows) {
       const file = row.assets?.find(a => a.name === name && a.state === "uploaded" && a.size > 0);
       if (!file) continue;
       assets[target] = {name, size: file.size, url: `https://github.com/${REPO}/releases/download/${tag}/${name}`};
-      if (target !== "source" && !target.startsWith("checksums")) result.downloads += file.download_count || 0;
+      if (isPackage(target)) result.downloads += file.download_count || 0;
     }
-    if (!assets.checksums || !Object.keys(assets).some(k => k !== "source" && !k.startsWith("checksums"))) continue;
+    if (!assets.checksums || !Object.keys(assets).some(isPackage)) continue;
     const previous = result[channel];
     if (!previous || row.published_at > previous.published) {
       result[channel] = {tag, version, published: row.published_at, prerelease: row.prerelease,
@@ -66,7 +72,7 @@ export function catalog(rows) {
 }
 
 async function publicCatalog(origin, ctx) {
-  const key = new Request(origin + "/api/release-cache-v2");
+  const key = new Request(origin + "/api/release-cache-v3");
   const cached = await caches.default.match(key);
   if (cached) return cached.json();
   const rows = [];
